@@ -1,0 +1,103 @@
+{
+  "sourceRepository": "coremon91/webrtc",
+  "sourcePullRequest": 2,
+  "sourceCommit": "47951e06bf61469c4e0a28f4c8502fe973df3a65",
+  "fileCount": 19,
+  "files": [
+    {
+      "path": ".gitignore",
+      "bytes": 150,
+      "sha256": "496cddeba167094fe70b20fdc94b0756bbc6e9480f86e6fb3e493238776cc33c"
+    },
+    {
+      "path": "AGENTS.md",
+      "bytes": 1066,
+      "sha256": "b70343967de75cc557daf0a4e1c7db88fdc01b0dae63c8131586ec98bda5a534"
+    },
+    {
+      "path": "pyproject.toml",
+      "bytes": 814,
+      "sha256": "94a7482d90d98b34b4842f23d11b17bc1c91eaf61f2aff6fbe4d4e15eba9089e"
+    },
+    {
+      "path": "README.md",
+      "bytes": 1972,
+      "sha256": "ee77c87ba47b448a43a9c5e5f19a92dc022b94555a0a0047e69dfd3e767fc993"
+    },
+    {
+      "path": "requirements.txt",
+      "bytes": 157,
+      "sha256": "3637755bf3d08171108e47380fbada391bce964f8201843a3d38fa0d8ad937a9"
+    },
+    {
+      "path": "samples/assets/announcer.jpg",
+      "bytes": 91814,
+      "sha256": "7de7ed51a1594fff247f4cae2301eceacf5313d6011e37b4a4c8733f7bb72c07"
+    },
+    {
+      "path": "scripts/download_youtube.sh",
+      "bytes": 870,
+      "sha256": "9a3c4af23512376cc5ea66f4fae05144fe4ca74dbf24dd0a4e4fc36fa3c11a2d"
+    },
+    {
+      "path": "src/shin/__init__.py",
+      "bytes": 92,
+      "sha256": "bf2f301630058f01eec97fe74fb799ec124e7e6c1a67d2ff11c184cab657edde"
+    },
+    {
+      "path": "src/shin/announcer.py",
+      "bytes": 4187,
+      "sha256": "ec27d8c74b98901282074b14bb1d9762b431fec076227bea8cba74f56b02451f"
+    },
+    {
+      "path": "src/shin/cli.py",
+      "bytes": 2887,
+      "sha256": "c005f355ef235e8246bc93fbafdf67988a00d9ef3cde56a8e59a79ff4db700e5"
+    },
+    {
+      "path": "src/shin/cutter.py",
+      "bytes": 2138,
+      "sha256": "10b7e6a4c36175f5bcdac923abaa5571663b2d629e82a0a5df070301ae735722"
+    },
+    {
+      "path": "src/shin/models.py",
+      "bytes": 1608,
+      "sha256": "72f80e53b7d531da1f0f4bf817840aa3c6b16730f22aee37b9686e3114d4f896"
+    },
+    {
+      "path": "src/shin/ocr_subtitle.py",
+      "bytes": 2523,
+      "sha256": "feb5cd3f8378c6380e00c5b1d01921f5e612d751742c842838d9e16277b665e4"
+    },
+    {
+      "path": "src/shin/pipeline.py",
+      "bytes": 2696,
+      "sha256": "a4b5b48f9d56a7ccd77737576a87ddb6c0076a7361d953edfd50ed8b2973d7b9"
+    },
+    {
+      "path": "src/shin/sample_video.py",
+      "bytes": 4198,
+      "sha256": "4556245bddd14241da3d639ec0e0646859dbed7ceb048af9dac40677a83716f4"
+    },
+    {
+      "path": "src/shin/segmenter.py",
+      "bytes": 4065,
+      "sha256": "bf697ae78c3f51afc6ce88c6e1471e27224fb4a022a32c87899b53307b622068"
+    },
+    {
+      "path": "src/shin/stt.py",
+      "bytes": 976,
+      "sha256": "546fe3abc3dc328480361e992fe64c26ccefdf809cc470ea53a5bb93050b74eb"
+    },
+    {
+      "path": "src/shin/upsample_anything.py",
+      "bytes": 11272,
+      "sha256": "5074fa7ac0e5119c3b673014404a5ace293b1adbe20163cb97252cdba381150e"
+    },
+    {
+      "path": "tests/test_segmenter.py",
+      "bytes": 1234,
+      "sha256": "5b2d70a15cf84b329160e5d744d8bb0b9a44b3f7841b7d5d9dbbb0c4b490706e"
+    }
+  ]
+}
