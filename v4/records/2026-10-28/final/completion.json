@@ -1,0 +1,21 @@
+{
+  "status": "human_reviewed_final_ready",
+  "reviewer": "신상주",
+  "articles": 15,
+  "total_frames": 31067,
+  "original_boundary_images_checked": 30,
+  "original_audio_windows_checked": 30,
+  "audio_rate_hz": 48000,
+  "min_image_ssim": 0.978358,
+  "min_audio_correlation": 0.9992103357332949,
+  "max_audio_alignment_samples": 1,
+  "max_container_duration_difference_sec": 0.0003670000000965956,
+  "browser_preview": {
+    "article_14_duration_sec": 33.901,
+    "ready_state": 4,
+    "width": 1280,
+    "height": 720,
+    "method": "Actual MP4 bytes in isolated inline preview; local file URL not navigated by browser tool"
+  },
+  "verified_at": "2026-11-06T01:04:09.552Z"
+}

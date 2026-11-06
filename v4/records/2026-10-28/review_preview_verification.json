@@ -1,0 +1,116 @@
+{
+  "status": "technical_checks_passed",
+  "article_count": 15,
+  "source_endpoint_matches": 30,
+  "minimum_ssim": 0.976342,
+  "records": [
+    {
+      "article_id": "article_01",
+      "first_frame_ssim": 0.985954,
+      "last_frame_ssim": 0.978358,
+      "expected_frames": 4656,
+      "decoded_frames": 4656
+    },
+    {
+      "article_id": "article_02",
+      "first_frame_ssim": 0.98934,
+      "last_frame_ssim": 0.988991,
+      "expected_frames": 1349,
+      "decoded_frames": 1349
+    },
+    {
+      "article_id": "article_03",
+      "first_frame_ssim": 0.98879,
+      "last_frame_ssim": 0.982217,
+      "expected_frames": 3948,
+      "decoded_frames": 3948
+    },
+    {
+      "article_id": "article_04",
+      "first_frame_ssim": 0.990991,
+      "last_frame_ssim": 0.987812,
+      "expected_frames": 2819,
+      "decoded_frames": 2819
+    },
+    {
+      "article_id": "article_05",
+      "first_frame_ssim": 0.985786,
+      "last_frame_ssim": 0.984396,
+      "expected_frames": 3935,
+      "decoded_frames": 3935
+    },
+    {
+      "article_id": "article_06",
+      "first_frame_ssim": 0.98937,
+      "last_frame_ssim": 0.989429,
+      "expected_frames": 3352,
+      "decoded_frames": 3352
+    },
+    {
+      "article_id": "article_07",
+      "first_frame_ssim": 0.987781,
+      "last_frame_ssim": 0.976342,
+      "expected_frames": 1328,
+      "decoded_frames": 1328
+    },
+    {
+      "article_id": "article_08",
+      "first_frame_ssim": 0.990817,
+      "last_frame_ssim": 0.98169,
+      "expected_frames": 1553,
+      "decoded_frames": 1553
+    },
+    {
+      "article_id": "article_09",
+      "first_frame_ssim": 0.991497,
+      "last_frame_ssim": 0.98703,
+      "expected_frames": 1242,
+      "decoded_frames": 1242
+    },
+    {
+      "article_id": "article_10",
+      "first_frame_ssim": 0.989018,
+      "last_frame_ssim": 0.980324,
+      "expected_frames": 1173,
+      "decoded_frames": 1173
+    },
+    {
+      "article_id": "article_11",
+      "first_frame_ssim": 0.987911,
+      "last_frame_ssim": 0.984274,
+      "expected_frames": 1294,
+      "decoded_frames": 1294
+    },
+    {
+      "article_id": "article_12",
+      "first_frame_ssim": 0.99111,
+      "last_frame_ssim": 0.992829,
+      "expected_frames": 1138,
+      "decoded_frames": 1138
+    },
+    {
+      "article_id": "article_13",
+      "first_frame_ssim": 0.988168,
+      "last_frame_ssim": 0.984295,
+      "expected_frames": 1200,
+      "decoded_frames": 1200
+    },
+    {
+      "article_id": "article_14",
+      "first_frame_ssim": 0.994165,
+      "last_frame_ssim": 0.989568,
+      "expected_frames": 1041,
+      "decoded_frames": 1041
+    },
+    {
+      "article_id": "article_15",
+      "first_frame_ssim": 0.987239,
+      "last_frame_ssim": 0.986934,
+      "expected_frames": 1184,
+      "decoded_frames": 1184
+    }
+  ],
+  "editorial_accuracy": false,
+  "warning": "Encoding alignment only. Does not establish correct story boundaries or human review.",
+  "verified_at": "2026-11-03T23:27:18.600Z"
+}

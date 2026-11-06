@@ -1,0 +1,1191 @@
+{
+  "schema_version": "kbc.human_annotations.v1",
+  "human_verified": true,
+  "reviewer_type": "human",
+  "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+  "human_review": {
+    "reviewer": "신상주",
+    "reviewed_at": "2026-11-06T00:46:22.173Z",
+    "review_status": "reviewed",
+    "direct_original_video_audio_confirmed": true
+  },
+  "modules": {
+    "articles": {
+      "complete": true,
+      "scope": [
+        {
+          "start_frame_index": 0,
+          "end_frame_index_exclusive": 33458
+        }
+      ],
+      "seed_provenance": {
+        "method": "model_assisted",
+        "independent_reference": false,
+        "warning": "Human-refined proposals; not an independent reference"
+      },
+      "segments": [
+        {
+          "article_id": "article_01",
+          "title": "광주 도시철도 2호선 공사비 및 사회적 비용 증가",
+          "start_frame_index": 1775,
+          "end_frame_index_exclusive": 6304,
+          "notes": "AI 검토와 참고\n첫 기사는 항상 방송인사와 뉴스 시작안내가 폼하되어 있음.\n첫 시작을 59초로 이동",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 59.226,
+          "end_sec": 210.343
+        },
+        {
+          "article_id": "article_02",
+          "title": "광주 무상급식 예산 편성 및 재정난 논란",
+          "start_frame_index": 6304,
+          "end_frame_index_exclusive": 7653,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 210.343,
+          "end_sec": 255.355
+        },
+        {
+          "article_id": "article_03",
+          "title": "경찰의 잘못된 판례 인용으로 인한 무혐의 처리 논란",
+          "start_frame_index": 7653,
+          "end_frame_index_exclusive": 11601,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 255.355,
+          "end_sec": 387.087
+        },
+        {
+          "article_id": "article_04",
+          "title": "광주 도심 80대 고령 운전자 SUV 어린이집 돌진 사고",
+          "start_frame_index": 11601,
+          "end_frame_index_exclusive": 14420,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 387.087,
+          "end_sec": 481.147
+        },
+        {
+          "article_id": "article_05",
+          "title": "광주 북구 말바우시장 쓰레기 배출 실명제 시범 운영",
+          "start_frame_index": 14420,
+          "end_frame_index_exclusive": 18355,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 481.147,
+          "end_sec": 612.445
+        },
+        {
+          "article_id": "article_06",
+          "title": "광양 매실 스파클링 와인 해외 수출 및 부가가치 기대",
+          "start_frame_index": 18355,
+          "end_frame_index_exclusive": 21706,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 612.445,
+          "end_sec": 724.257
+        },
+        {
+          "article_id": "article_07",
+          "title": "GGM 노사 갈등 중재안 수용 및 단식 농성자 이송",
+          "start_frame_index": 21707,
+          "end_frame_index_exclusive": 23036,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [
+            {
+              "applied_at": "2026-11-06T00:02:19.936Z",
+              "type": "title",
+              "previous_title": "지지앤 노사 갈등 중재안 수용 및 단식 농성 이송",
+              "suggested_title": "GGM 노사 갈등 중재안 수용 및 단식 농성자 이송"
+            }
+          ],
+          "start_sec": 724.29,
+          "end_sec": 768.635
+        },
+        {
+          "article_id": "article_08",
+          "title": "지방거점 국립대 수시 지원 내신 상위권 증가 분석",
+          "start_frame_index": 23036,
+          "end_frame_index_exclusive": 24588,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 768.635,
+          "end_sec": 820.42
+        },
+        {
+          "article_id": "article_09",
+          "title": "반도체 클러스터 대비 광역교통망 확충 계획",
+          "start_frame_index": 24588,
+          "end_frame_index_exclusive": 25830,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 820.42,
+          "end_sec": 861.861
+        },
+        {
+          "article_id": "article_10",
+          "title": "8월 출생아 수 전국 증가 속 광주권 감소",
+          "start_frame_index": 25830,
+          "end_frame_index_exclusive": 27003,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 861.861,
+          "end_sec": 901
+        },
+        {
+          "article_id": "article_11",
+          "title": "2026 국제광융합엑스포 광주 개막",
+          "start_frame_index": 27003,
+          "end_frame_index_exclusive": 28297,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 901,
+          "end_sec": 944.177
+        },
+        {
+          "article_id": "article_12",
+          "title": "5.18 왜곡 혐의 지만원 구속 및 재단 처벌 촉구",
+          "start_frame_index": 28297,
+          "end_frame_index_exclusive": 29435,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 944.177,
+          "end_sec": 982.148
+        },
+        {
+          "article_id": "article_13",
+          "title": "영호남 교육감 광주 학생독립운동 기념탑 참배",
+          "start_frame_index": 29435,
+          "end_frame_index_exclusive": 30643,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [],
+          "start_sec": 982.148,
+          "end_sec": 1022.455
+        },
+        {
+          "article_id": "article_14",
+          "title": "목포시장 국립의대 후보 선정 관련 1인 시위",
+          "start_frame_index": 30660,
+          "end_frame_index_exclusive": 31676,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [
+            {
+              "applied_at": "2026-11-06T00:05:10.379Z",
+              "start_frame_index": 30660,
+              "end_frame_index_exclusive": 31676
+            },
+            {
+              "applied_at": "2026-11-06T00:43:01.463Z",
+              "start_frame_index": 30660,
+              "end_frame_index_exclusive": 31676
+            },
+            {
+              "applied_at": "2026-11-06T00:43:02.721Z",
+              "start_frame_index": 30660,
+              "end_frame_index_exclusive": 31676
+            },
+            {
+              "applied_at": "2026-11-06T00:43:13.463Z",
+              "start_frame_index": 30660,
+              "end_frame_index_exclusive": 31676
+            }
+          ],
+          "start_sec": 1023.022,
+          "end_sec": 1056.923
+        },
+        {
+          "article_id": "article_15",
+          "title": "옛 조선내화 목포공장 부지 복합문화공간 조성",
+          "start_frame_index": 31676,
+          "end_frame_index_exclusive": 32860,
+          "notes": "",
+          "status": "reviewed",
+          "ai_applied": [
+            {
+              "applied_at": "2026-11-06T00:43:53.613Z",
+              "type": "title",
+              "previous_title": "옛 조선내와 목포공장 부지 복합문화공간 조성",
+              "suggested_title": "옛 조선내화 목포공장 부지 복합문화공간 조성"
+            },
+            {
+              "applied_at": "2026-11-06T00:44:00.523Z",
+              "type": "title",
+              "previous_title": "옛 조선내화 목포공장 부지 복합문화공간 조성",
+              "suggested_title": "옛 조선내화 목포공장 부지 복합문화공간 조성"
+            }
+          ],
+          "start_sec": 1056.923,
+          "end_sec": 1096.429
+        }
+      ]
+    }
+  },
+  "source_identity": {
+    "schema_version": "kbc.asset/1",
+    "asset_id": "l8kl_k2YpoY",
+    "broadcast_date": "2026-10-28",
+    "split": "dev",
+    "source_path": "D:\\data\\kbc\\l8kl_k2YpoY.webm",
+    "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+    "source_bytes": 129731208,
+    "container_duration_sec": 1116.428,
+    "video_codec": "libdav1d",
+    "video_width": 1280,
+    "video_height": 720,
+    "video_fps": 29.97002997002997,
+    "audio_codec": "opus",
+    "audio_rate": 48000,
+    "audio_channels": 2,
+    "source_url": "https://www.youtube.com/watch?v=l8kl_k2YpoY",
+    "inspected_at": "2026-11-03T08:37:04+09:00",
+    "video_origin_sec": 0,
+    "original_audio_first_sample_sec": 0.007,
+    "duration_sec": 1116.428,
+    "time_axis": "seconds from first decoded source video frame, retained throughout all derived assets"
+  },
+  "timeaxis": {
+    "unit": "native_frame",
+    "start_inclusive": true,
+    "end_exclusive": true,
+    "frame_count": 33458,
+    "video_origin_sec": 0,
+    "analysis_duration_sec": 1116.428,
+    "source_currentTime_formula": "analysis_time_sec + video_origin_sec",
+    "timecode_format": "HH:mm:ss:FF",
+    "timecode_mode": "NDF",
+    "nominal_fps": 30,
+    "actual_fps": 29.97002997002997
+  },
+  "reviewer": "신상주",
+  "reviewed_at": "2026-11-06T00:46:22.173Z",
+  "review_status": "reviewed",
+  "direct_original_video_audio_confirmed": true,
+  "reviewed_scope": {
+    "module": "articles",
+    "all_submitted_segments": true,
+    "boundaries": true,
+    "content": true,
+    "original_context_seconds": 3,
+    "other_modules": false,
+    "complete_article_coverage": true
+  },
+  "seed_provenance": {
+    "method": "model_assisted",
+    "independent_reference": false,
+    "warning": "Human-refined proposals; not an independent reference"
+  },
+  "segments": [
+    {
+      "article_id": "article_01",
+      "title": "광주 도시철도 2호선 공사비 및 사회적 비용 증가",
+      "start_frame_index": 1775,
+      "end_frame_index_exclusive": 6304,
+      "notes": "AI 검토와 참고\n첫 기사는 항상 방송인사와 뉴스 시작안내가 폼하되어 있음.\n첫 시작을 59초로 이동",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 59.226,
+      "end_sec": 210.343
+    },
+    {
+      "article_id": "article_02",
+      "title": "광주 무상급식 예산 편성 및 재정난 논란",
+      "start_frame_index": 6304,
+      "end_frame_index_exclusive": 7653,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 210.343,
+      "end_sec": 255.355
+    },
+    {
+      "article_id": "article_03",
+      "title": "경찰의 잘못된 판례 인용으로 인한 무혐의 처리 논란",
+      "start_frame_index": 7653,
+      "end_frame_index_exclusive": 11601,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 255.355,
+      "end_sec": 387.087
+    },
+    {
+      "article_id": "article_04",
+      "title": "광주 도심 80대 고령 운전자 SUV 어린이집 돌진 사고",
+      "start_frame_index": 11601,
+      "end_frame_index_exclusive": 14420,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 387.087,
+      "end_sec": 481.147
+    },
+    {
+      "article_id": "article_05",
+      "title": "광주 북구 말바우시장 쓰레기 배출 실명제 시범 운영",
+      "start_frame_index": 14420,
+      "end_frame_index_exclusive": 18355,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 481.147,
+      "end_sec": 612.445
+    },
+    {
+      "article_id": "article_06",
+      "title": "광양 매실 스파클링 와인 해외 수출 및 부가가치 기대",
+      "start_frame_index": 18355,
+      "end_frame_index_exclusive": 21706,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 612.445,
+      "end_sec": 724.257
+    },
+    {
+      "article_id": "article_07",
+      "title": "GGM 노사 갈등 중재안 수용 및 단식 농성자 이송",
+      "start_frame_index": 21707,
+      "end_frame_index_exclusive": 23036,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [
+        {
+          "applied_at": "2026-11-06T00:02:19.936Z",
+          "type": "title",
+          "previous_title": "지지앤 노사 갈등 중재안 수용 및 단식 농성 이송",
+          "suggested_title": "GGM 노사 갈등 중재안 수용 및 단식 농성자 이송"
+        }
+      ],
+      "start_sec": 724.29,
+      "end_sec": 768.635
+    },
+    {
+      "article_id": "article_08",
+      "title": "지방거점 국립대 수시 지원 내신 상위권 증가 분석",
+      "start_frame_index": 23036,
+      "end_frame_index_exclusive": 24588,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 768.635,
+      "end_sec": 820.42
+    },
+    {
+      "article_id": "article_09",
+      "title": "반도체 클러스터 대비 광역교통망 확충 계획",
+      "start_frame_index": 24588,
+      "end_frame_index_exclusive": 25830,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 820.42,
+      "end_sec": 861.861
+    },
+    {
+      "article_id": "article_10",
+      "title": "8월 출생아 수 전국 증가 속 광주권 감소",
+      "start_frame_index": 25830,
+      "end_frame_index_exclusive": 27003,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 861.861,
+      "end_sec": 901
+    },
+    {
+      "article_id": "article_11",
+      "title": "2026 국제광융합엑스포 광주 개막",
+      "start_frame_index": 27003,
+      "end_frame_index_exclusive": 28297,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 901,
+      "end_sec": 944.177
+    },
+    {
+      "article_id": "article_12",
+      "title": "5.18 왜곡 혐의 지만원 구속 및 재단 처벌 촉구",
+      "start_frame_index": 28297,
+      "end_frame_index_exclusive": 29435,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 944.177,
+      "end_sec": 982.148
+    },
+    {
+      "article_id": "article_13",
+      "title": "영호남 교육감 광주 학생독립운동 기념탑 참배",
+      "start_frame_index": 29435,
+      "end_frame_index_exclusive": 30643,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [],
+      "start_sec": 982.148,
+      "end_sec": 1022.455
+    },
+    {
+      "article_id": "article_14",
+      "title": "목포시장 국립의대 후보 선정 관련 1인 시위",
+      "start_frame_index": 30660,
+      "end_frame_index_exclusive": 31676,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [
+        {
+          "applied_at": "2026-11-06T00:05:10.379Z",
+          "start_frame_index": 30660,
+          "end_frame_index_exclusive": 31676
+        },
+        {
+          "applied_at": "2026-11-06T00:43:01.463Z",
+          "start_frame_index": 30660,
+          "end_frame_index_exclusive": 31676
+        },
+        {
+          "applied_at": "2026-11-06T00:43:02.721Z",
+          "start_frame_index": 30660,
+          "end_frame_index_exclusive": 31676
+        },
+        {
+          "applied_at": "2026-11-06T00:43:13.463Z",
+          "start_frame_index": 30660,
+          "end_frame_index_exclusive": 31676
+        }
+      ],
+      "start_sec": 1023.022,
+      "end_sec": 1056.923
+    },
+    {
+      "article_id": "article_15",
+      "title": "옛 조선내화 목포공장 부지 복합문화공간 조성",
+      "start_frame_index": 31676,
+      "end_frame_index_exclusive": 32860,
+      "notes": "",
+      "status": "reviewed",
+      "ai_applied": [
+        {
+          "applied_at": "2026-11-06T00:43:53.613Z",
+          "type": "title",
+          "previous_title": "옛 조선내와 목포공장 부지 복합문화공간 조성",
+          "suggested_title": "옛 조선내화 목포공장 부지 복합문화공간 조성"
+        },
+        {
+          "applied_at": "2026-11-06T00:44:00.523Z",
+          "type": "title",
+          "previous_title": "옛 조선내화 목포공장 부지 복합문화공간 조성",
+          "suggested_title": "옛 조선내화 목포공장 부지 복합문화공간 조성"
+        }
+      ],
+      "start_sec": 1056.923,
+      "end_sec": 1096.429
+    }
+  ],
+  "proposed_values": {
+    "schema_version": "kbc.article-candidates/1",
+    "asset": {
+      "schema_version": "kbc.asset/1",
+      "asset_id": "l8kl_k2YpoY",
+      "broadcast_date": "2026-10-28",
+      "split": "dev",
+      "source_path": "D:\\data\\kbc\\l8kl_k2YpoY.webm",
+      "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+      "source_bytes": 129731208,
+      "container_duration_sec": 1116.428,
+      "video_codec": "libdav1d",
+      "video_width": 1280,
+      "video_height": 720,
+      "video_fps": 29.97002997002997,
+      "audio_codec": "opus",
+      "audio_rate": 48000,
+      "audio_channels": 2,
+      "source_url": "https://www.youtube.com/watch?v=l8kl_k2YpoY",
+      "inspected_at": "2026-11-03T08:37:04+09:00",
+      "video_origin_sec": 0,
+      "original_audio_first_sample_sec": 0.007,
+      "duration_sec": 1116.428,
+      "time_axis": "seconds from first decoded source video frame, retained throughout all derived assets"
+    },
+    "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+    "model": "D:\\models\\Qwen3.8-27B",
+    "training": false,
+    "gold_input": false,
+    "identity_recognition": false,
+    "human_verified": false,
+    "review_status": "unreviewed",
+    "articles": [
+      {
+        "article_id": "article_01",
+        "title": "광주 도시철도 2호선 공사비 및 사회적 비용 증가",
+        "start_frame_index": 1648,
+        "end_frame_index_exclusive": 6304,
+        "start_sec": 54.988,
+        "end_sec": 210.343,
+        "confidence": "unreviewed",
+        "evidence": "시작은 54.988초 앵커의 첫 화면(뉴스 오프닝)이며, 종료는 210.343초 다음 기사(무상급식)를 소개하는 앵커 화면 전환 지점이다.",
+        "warnings": [
+          "방송 인사(55.62~59.68초)가 포함됩니다. 해당 기사 소개부터 자르려면 시작 재지정이 필요합니다. STT상 기사 시작 59.68초도 추정치이므로 원본 음성으로 확인하세요. 자동 수정하지 않았습니다."
+        ],
+        "boundary_choices": {
+          "article_id": "article_01",
+          "start_cut": "cut_000014",
+          "end_cut": "cut_000043",
+          "evidence": "시작은 54.988초 앵커의 첫 화면(뉴스 오프닝)이며, 종료는 210.343초 다음 기사(무상급식)를 소개하는 앵커 화면 전환 지점이다."
+        },
+        "stt_line_range": [
+          8,
+          26
+        ]
+      },
+      {
+        "article_id": "article_02",
+        "title": "광주 무상급식 예산 편성 및 재정난 논란",
+        "start_frame_index": 6304,
+        "end_frame_index_exclusive": 7653,
+        "start_sec": 210.343,
+        "end_sec": 255.355,
+        "confidence": "unreviewed",
+        "evidence": "시작은 210.343초 앵커의 무상급식 기사 소개 화면이고, 종료는 255.355초 다음 기사(경찰 수사)를 소개하는 앵커 화면 전환 지점이다.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_02",
+          "start_cut": "cut_000043",
+          "end_cut": "cut_000053",
+          "evidence": "시작은 210.343초 앵커의 무상급식 기사 소개 화면이고, 종료는 255.355초 다음 기사(경찰 수사)를 소개하는 앵커 화면 전환 지점이다."
+        },
+        "stt_line_range": [
+          27,
+          35
+        ]
+      },
+      {
+        "article_id": "article_03",
+        "title": "경찰의 잘못된 판례 인용으로 인한 무혐의 처리 논란",
+        "start_frame_index": 7653,
+        "end_frame_index_exclusive": 11601,
+        "start_sec": 255.355,
+        "end_sec": 387.087,
+        "confidence": "unreviewed",
+        "evidence": "시작은 255.355초 앵커의 경찰 수사 관련 기사 소개 화면이며, 종료는 387.087초 다음 기사(어린이집 돌진)를 소개하는 앵커 화면 전환 지점이다.",
+        "warnings": [
+          "종료 경계가 Whisper 추정 단어 구간 1개와 겹칩니다. ASR 시간 오차일 수도 있으므로 원본 음성과 대조하세요."
+        ],
+        "boundary_choices": {
+          "article_id": "article_03",
+          "start_cut": "cut_000053",
+          "end_cut": "cut_000072",
+          "evidence": "시작은 255.355초 앵커의 경찰 수사 관련 기사 소개 화면이며, 종료는 387.087초 다음 기사(어린이집 돌진)를 소개하는 앵커 화면 전환 지점이다."
+        },
+        "stt_line_range": [
+          36,
+          54
+        ]
+      },
+      {
+        "article_id": "article_04",
+        "title": "광주 도심 80대 고령 운전자 SUV 어린이집 돌진 사고",
+        "start_frame_index": 11601,
+        "end_frame_index_exclusive": 14420,
+        "start_sec": 387.087,
+        "end_sec": 481.147,
+        "confidence": "unreviewed",
+        "evidence": "시작: 387.087s에 앵커 화면 전환과 함께 '광주 도심에서 80대...' 멘트가 시작됨. 종료: 481.147s에 앵커 화면 전환과 함께 다음 기사(쓰레기 실명제) 멘트가 시작됨.",
+        "warnings": [
+          "시작 경계가 Whisper 추정 단어 구간 1개와 겹칩니다. ASR 시간 오차일 수도 있으므로 원본 음성과 대조하세요."
+        ],
+        "boundary_choices": {
+          "article_id": "article_04",
+          "start_cut": "cut_000072",
+          "end_cut": "cut_000088",
+          "evidence": "시작: 387.087s에 앵커 화면 전환과 함께 '광주 도심에서 80대...' 멘트가 시작됨. 종료: 481.147s에 앵커 화면 전환과 함께 다음 기사(쓰레기 실명제) 멘트가 시작됨."
+        },
+        "stt_line_range": [
+          55,
+          71
+        ]
+      },
+      {
+        "article_id": "article_05",
+        "title": "광주 북구 말바우시장 쓰레기 배출 실명제 시범 운영",
+        "start_frame_index": 14420,
+        "end_frame_index_exclusive": 18355,
+        "start_sec": 481.147,
+        "end_sec": 612.445,
+        "confidence": "unreviewed",
+        "evidence": "시작: 481.147s 앵커 전환 시점. 종료: 612.445s에 앵커 화면 전환과 함께 '광양 매실로 만든...' 멘트가 시작됨.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_05",
+          "start_cut": "cut_000088",
+          "end_cut": "cut_000120",
+          "evidence": "시작: 481.147s 앵커 전환 시점. 종료: 612.445s에 앵커 화면 전환과 함께 '광양 매실로 만든...' 멘트가 시작됨."
+        },
+        "stt_line_range": [
+          72,
+          90
+        ]
+      },
+      {
+        "article_id": "article_06",
+        "title": "광양 매실 스파클링 와인 해외 수출 및 부가가치 기대",
+        "start_frame_index": 18355,
+        "end_frame_index_exclusive": 21707,
+        "start_sec": 612.445,
+        "end_sec": 724.29,
+        "confidence": "unreviewed",
+        "evidence": "시작: 612.445s 앵커 전환 시점. 종료: 724.29s에 앵커 화면 전환과 함께 다음 기사(노사 갈등) 멘트가 시작됨.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_06",
+          "start_cut": "cut_000120",
+          "end_cut": "cut_000147",
+          "evidence": "시작: 612.445s 앵커 전환 시점. 종료: 724.29s에 앵커 화면 전환과 함께 다음 기사(노사 갈등) 멘트가 시작됨."
+        },
+        "stt_line_range": [
+          91,
+          106
+        ]
+      },
+      {
+        "article_id": "article_07",
+        "title": "지지앤 노사 갈등 중재안 수용 및 단식 농성 이송",
+        "start_frame_index": 21707,
+        "end_frame_index_exclusive": 23035,
+        "start_sec": 724.29,
+        "end_sec": 768.601,
+        "confidence": "unreviewed",
+        "evidence": "시작: 724.29초 앵커 스튜디오 화면 전환으로 기사 시작. 종료: 768.60초 앵커 화면 전환으로 다음 기사(수시 모집) 시작.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_07",
+          "start_cut": "cut_000147",
+          "end_cut": "cut_000159",
+          "evidence": "시작: 724.29초 앵커 스튜디오 화면 전환으로 기사 시작. 종료: 768.60초 앵커 화면 전환으로 다음 기사(수시 모집) 시작."
+        },
+        "stt_line_range": [
+          107,
+          110
+        ]
+      },
+      {
+        "article_id": "article_08",
+        "title": "지방거점 국립대 수시 지원 내신 상위권 증가 분석",
+        "start_frame_index": 23035,
+        "end_frame_index_exclusive": 24588,
+        "start_sec": 768.601,
+        "end_sec": 820.42,
+        "confidence": "unreviewed",
+        "evidence": "시작: 768.60초 앵커 화면 전환. 종료: 820.42초 앵커 화면 전환으로 다음 기사(반도체 클러스터) 시작.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_08",
+          "start_cut": "cut_000159",
+          "end_cut": "cut_000170",
+          "evidence": "시작: 768.60초 앵커 화면 전환. 종료: 820.42초 앵커 화면 전환으로 다음 기사(반도체 클러스터) 시작."
+        },
+        "stt_line_range": [
+          111,
+          117
+        ]
+      },
+      {
+        "article_id": "article_09",
+        "title": "반도체 클러스터 대비 광역교통망 확충 계획",
+        "start_frame_index": 24588,
+        "end_frame_index_exclusive": 25830,
+        "start_sec": 820.42,
+        "end_sec": 861.861,
+        "confidence": "unreviewed",
+        "evidence": "시작: 820.42초 앵커 화면 전환. 종료: 861.86초 앵커 화면 전환으로 다음 기사(출생아 수) 시작.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_09",
+          "start_cut": "cut_000170",
+          "end_cut": "cut_000180",
+          "evidence": "시작: 820.42초 앵커 화면 전환. 종료: 861.86초 앵커 화면 전환으로 다음 기사(출생아 수) 시작."
+        },
+        "stt_line_range": [
+          118,
+          125
+        ]
+      },
+      {
+        "article_id": "article_10",
+        "title": "8월 출생아 수 전국 증가 속 광주권 감소",
+        "start_frame_index": 25830,
+        "end_frame_index_exclusive": 27003,
+        "start_sec": 861.861,
+        "end_sec": 901,
+        "confidence": "unreviewed",
+        "evidence": "시작: 861.861s(cut_000180)에서 앵커 화면으로 전환되며 STT 126행(862.27s) '8월 전국의 출생아 수가...'으로 기사가 시작됨. 종료: 901.0s(cut_000190)에서 다음 기사(광융합엑스포)의 앵커 화면으로 전환됨.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_10",
+          "start_cut": "cut_000180",
+          "end_cut": "cut_000190",
+          "evidence": "시작: 861.861s(cut_000180)에서 앵커 화면으로 전환되며 STT 126행(862.27s) '8월 전국의 출생아 수가...'으로 기사가 시작됨. 종료: 901.0s(cut_000190)에서 다음 기사(광융합엑스포)의 앵커 화면으로 전환됨."
+        },
+        "stt_line_range": [
+          126,
+          134
+        ]
+      },
+      {
+        "article_id": "article_11",
+        "title": "2026 국제광융합엑스포 광주 개막",
+        "start_frame_index": 27003,
+        "end_frame_index_exclusive": 28297,
+        "start_sec": 901,
+        "end_sec": 944.177,
+        "confidence": "unreviewed",
+        "evidence": "시작: 901.0s(cut_000190)에서 앵커 화면 전환과 함께 STT 135행(901.71s) '국내 최대 광융합산업 전시회...'로 시작. 종료: 944.177s(cut_000202)에서 다음 기사(5.18)의 앵커 화면으로 전환됨.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_11",
+          "start_cut": "cut_000190",
+          "end_cut": "cut_000202",
+          "evidence": "시작: 901.0s(cut_000190)에서 앵커 화면 전환과 함께 STT 135행(901.71s) '국내 최대 광융합산업 전시회...'로 시작. 종료: 944.177s(cut_000202)에서 다음 기사(5.18)의 앵커 화면으로 전환됨."
+        },
+        "stt_line_range": [
+          135,
+          138
+        ]
+      },
+      {
+        "article_id": "article_12",
+        "title": "5.18 왜곡 혐의 지만원 구속 및 재단 처벌 촉구",
+        "start_frame_index": 28297,
+        "end_frame_index_exclusive": 29435,
+        "start_sec": 944.177,
+        "end_sec": 982.148,
+        "confidence": "unreviewed",
+        "evidence": "시작: 944.177s(cut_000202)에서 앵커 화면 전환과 함께 STT 139행(944.86s) '5월 단체가 5.18 민주화운동을 왜곡한 혐의로...'로 시작. 종료: 982.148s(cut_000212)에서 다음 기사(김대중 교육감)의 앵커 화면으로 전환됨.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_12",
+          "start_cut": "cut_000202",
+          "end_cut": "cut_000212",
+          "evidence": "시작: 944.177s(cut_000202)에서 앵커 화면 전환과 함께 STT 139행(944.86s) '5월 단체가 5.18 민주화운동을 왜곡한 혐의로...'로 시작. 종료: 982.148s(cut_000212)에서 다음 기사(김대중 교육감)의 앵커 화면으로 전환됨."
+        },
+        "stt_line_range": [
+          139,
+          145
+        ]
+      },
+      {
+        "article_id": "article_13",
+        "title": "영호남 교육감 광주 학생독립운동 기념탑 참배",
+        "start_frame_index": 29435,
+        "end_frame_index_exclusive": 30635,
+        "start_sec": 982.148,
+        "end_sec": 1022.188,
+        "confidence": "unreviewed",
+        "evidence": "시작: 982.1s(cut_000212)에서 앵커 화면으로 전환되며 STT 146행(979.8s)의 영호남 교육감 기사가 시작됨. 종료: 1022.2s(cut_000220)에서 앵커 화면으로 전환되며 STT 154행(1020.1s)의 목포시장 시위 기사가 시작됨.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_13",
+          "start_cut": "cut_000212",
+          "end_cut": "cut_000220",
+          "evidence": "시작: 982.1s(cut_000212)에서 앵커 화면으로 전환되며 STT 146행(979.8s)의 영호남 교육감 기사가 시작됨. 종료: 1022.2s(cut_000220)에서 앵커 화면으로 전환되며 STT 154행(1020.1s)의 목포시장 시위 기사가 시작됨."
+        },
+        "stt_line_range": [
+          146,
+          153
+        ]
+      },
+      {
+        "article_id": "article_14",
+        "title": "목포시장 국립의대 후보 선정 관련 1인 시위",
+        "start_frame_index": 30635,
+        "end_frame_index_exclusive": 31676,
+        "start_sec": 1022.188,
+        "end_sec": 1056.923,
+        "confidence": "unreviewed",
+        "evidence": "시작: 1022.2s(cut_000220) 앵커 화면 전환 시점. 종료: 1056.9s(cut_000225)에서 앵커 화면으로 전환되며 STT 161행(1057.3s)의 목포공장 부지 기사가 시작됨.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_14",
+          "start_cut": "cut_000220",
+          "end_cut": "cut_000225",
+          "evidence": "시작: 1022.2s(cut_000220) 앵커 화면 전환 시점. 종료: 1056.9s(cut_000225)에서 앵커 화면으로 전환되며 STT 161행(1057.3s)의 목포공장 부지 기사가 시작됨."
+        },
+        "stt_line_range": [
+          154,
+          160
+        ]
+      },
+      {
+        "article_id": "article_15",
+        "title": "옛 조선내와 목포공장 부지 복합문화공간 조성",
+        "start_frame_index": 31676,
+        "end_frame_index_exclusive": 32860,
+        "start_sec": 1056.923,
+        "end_sec": 1096.429,
+        "confidence": "unreviewed",
+        "evidence": "시작: 1056.9s(cut_000225) 앵커 화면 전환 시점. 종료: 1096.4s(cut_000233)에서 앵커 화면 전환 및 STT 167행(1096.1s) 기사 마무리.",
+        "warnings": [],
+        "boundary_choices": {
+          "article_id": "article_15",
+          "start_cut": "cut_000225",
+          "end_cut": "cut_000233",
+          "evidence": "시작: 1056.9s(cut_000225) 앵커 화면 전환 시점. 종료: 1096.4s(cut_000233)에서 앵커 화면 전환 및 STT 167행(1096.1s) 기사 마무리."
+        },
+        "stt_line_range": [
+          161,
+          167
+        ]
+      }
+    ],
+    "note": "All boundaries are proposals; exact native frame coordinates are not proof of editorial correctness.",
+    "audit": {
+      "review_status": "unreviewed",
+      "audited_at": "2026-11-03T08:44:04.714Z",
+      "automatic_boundary_changes": 0,
+      "known_issue_count": 3,
+      "original_model_output": "article_candidates_qwen_original.json"
+    }
+  },
+  "ai_review_separate": {
+    "schema_version": "kbc.ai_editorial_review.v1",
+    "reviewer_type": "ai",
+    "reviewer": "Aside",
+    "human_verified": false,
+    "independent_reference": false,
+    "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+    "reviewed_at": "2026-11-03T23:21:26.196Z",
+    "review_status": "ai_review_complete_with_unresolved_items",
+    "scope": {
+      "articles": 15,
+      "scene_sample_images": 90,
+      "exact_boundary_images": 37,
+      "full_transcript_segments": 168,
+      "direct_audio_listening": false
+    },
+    "limitations": [
+      "AI 검수 의견이며 사람 정답이 아닙니다.",
+      "영상 전체 연속 시청이나 직접 음성 청취를 했다고 주장하지 않습니다. 원본 프레임·전사·파형을 대조했습니다.",
+      "첫 기사 정확한 시작은 음성 확인 전 미확정입니다.",
+      "자동 경계검수 정확도나 모듈별 오류율로 계산하지 않습니다."
+    ],
+    "articles": [
+      {
+        "article_id": "article_01",
+        "decision": "시작 수정 필요",
+        "notes": "현재 시작에는 방송 인사와 뉴스 시작 안내가 포함됩니다. 해당 기사 소개부터 시작하도록 줄여야 합니다. 기존 STT의 첫 단어 시각 59.68초는 원본 저에너지 구간(59.90~61.43초)과 충돌하므로 정확한 시작값은 확정하지 않았습니다. 첫 단어 ‘광주’가 잘리지 않는지 원본 음성 확인이 필요합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_01.jpg",
+          "시작 시각": 54.988,
+          "종료 시각(제외)": 210.343,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          1633,
+          1663,
+          3198,
+          4756,
+          6289,
+          6319
+        ]
+      },
+      {
+        "article_id": "article_02",
+        "decision": "경계 유지 권고",
+        "notes": "이전 도시철도 리포트가 끝난 뒤 무상급식 앵커 소개로 시작하고, 다음 경찰 기사 소개 직전까지 포함됩니다. 전사에는 ‘무상극집’ 등 오인식이 있지만 그것을 경계로 사용하지 않았습니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_02.jpg",
+          "시작 시각": 210.343,
+          "종료 시각(제외)": 255.355,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          6289,
+          6319,
+          6743,
+          7193,
+          7638,
+          7668
+        ]
+      },
+      {
+        "article_id": "article_03",
+        "decision": "경계 유지 권고",
+        "notes": "경찰 기사 앵커 소개와 본문, 기자 마무리를 포함합니다. 종료 387.087초는 원본의 앵커 전환입니다. Whisper가 다음 ‘광주’를 이 경계에 겹쳐 표시했으나 386.267~388.277초가 -45dBFS 미만이어서 음절 절단이라고 단정하지 않았습니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_03.jpg",
+          "시작 시각": 255.355,
+          "종료 시각(제외)": 387.087,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          7638,
+          7668,
+          8955,
+          10340,
+          11586,
+          11616
+        ]
+      },
+      {
+        "article_id": "article_04",
+        "decision": "경계 유지 권고",
+        "notes": "원본 387.087초에 어린이집 사고 앵커 화면이 시작됩니다. STT 첫 단어의 앞선 타임코드는 저에너지 구간과 불일치합니다. 기자 마무리 뒤 다음 쓰레기 기사 앵커로 넘어가기 전까지 유지하도록 권고합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_04.jpg",
+          "시작 시각": 387.087,
+          "종료 시각(제외)": 481.147,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          11586,
+          11616,
+          12570,
+          13487,
+          14405,
+          14435
+        ]
+      },
+      {
+        "article_id": "article_05",
+        "decision": "경계 유지 권고",
+        "notes": "쓰레기 배출 실명제 앵커 소개, 시장 현장과 제도 한계, 기자 마무리가 한 기사로 이어집니다. 마지막 포함 화면과 다음 와인 기사 앵커 첫 화면을 1프레임 전후로 대조했습니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_05.jpg",
+          "시작 시각": 481.147,
+          "종료 시각(제외)": 612.445,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          14405,
+          14435,
+          15734,
+          17012,
+          18340,
+          18370
+        ]
+      },
+      {
+        "article_id": "article_06",
+        "decision": "경계 유지 권고",
+        "notes": "광양 매실 와인 앵커 소개부터 와인·수출 내용과 기자 마무리까지 포함됩니다. 724.290초의 GGM 앵커 첫 화면부터는 별도 기사로 분리하는 것이 맞습니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_06.jpg",
+          "시작 시각": 612.445,
+          "종료 시각(제외)": 724.29,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          18340,
+          18370,
+          19481,
+          20576,
+          21692,
+          21722
+        ]
+      },
+      {
+        "article_id": "article_07",
+        "decision": "제목 수정 권고",
+        "notes": "화면에 표시된 약칭은 GGM입니다. 제목의 ‘지지앤’은 STT 표기를 그대로 가져온 오류이므로 GGM으로 수정하도록 제안합니다. 매실 와인 기사와 분리된 현재 구간은 유지하도록 권고합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_07.jpg",
+          "시작 시각": 724.29,
+          "종료 시각(제외)": 768.601,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          21692,
+          21722,
+          22170,
+          22590,
+          23020,
+          23050
+        ],
+        "suggested_title": "GGM 노사 갈등 중재안 수용 및 단식 농성자 이송"
+      },
+      {
+        "article_id": "article_08",
+        "decision": "경계 유지 권고",
+        "notes": "국립대 수시 지원 기사 마지막 분석 발언 뒤 교통망 기사 앵커로 전환됩니다. 전사 한 구간에 두 기사 문장이 섞여 있으므로 구간 끝 823.83초를 그대로 경계로 쓰면 안 됩니다. 원본 전환 820.420초를 유지하도록 권고합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_08.jpg",
+          "시작 시각": 768.601,
+          "종료 시각(제외)": 820.42,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          23020,
+          23050,
+          23548,
+          24043,
+          24573,
+          24603
+        ]
+      },
+      {
+        "article_id": "article_09",
+        "decision": "경계 유지 권고",
+        "notes": "820.420초의 원본 앵커 화면과 820.73초부터의 ‘반도체’ 단어 추정이 대응합니다. 교통망 본문을 포함하고 출생아 기사 앵커가 나오는 861.861초 직전까지 유지하도록 권고합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_09.jpg",
+          "시작 시각": 820.42,
+          "종료 시각(제외)": 861.861,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          24573,
+          24603,
+          25025,
+          25419,
+          25815,
+          25845
+        ]
+      },
+      {
+        "article_id": "article_10",
+        "decision": "경계 유지 권고 · 전사 주의",
+        "notes": "출생아 기사 앵커와 관련 화면 뒤 광융합엑스포 앵커로 넘어가는 구간입니다. STT 마지막 문장은 ‘퇴원한 것으로’ 등 오인식·미완성 의심이 있으므로 전사 끝 898.33초로 잘라서는 안 됩니다. 원본 전환 901.000초를 유지하도록 권고합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_10.jpg",
+          "시작 시각": 861.861,
+          "종료 시각(제외)": 901,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          25815,
+          25845,
+          26224,
+          26581,
+          26988,
+          27018
+        ]
+      },
+      {
+        "article_id": "article_11",
+        "decision": "경계 유지 권고",
+        "notes": "광융합엑스포 앵커 소개와 전시 현장, 기업·기술 교류 내용을 포함합니다. 944.177초부터는 5·18 기사 앵커 화면이므로 현재 분리를 유지하도록 권고합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_11.jpg",
+          "시작 시각": 901,
+          "종료 시각(제외)": 944.177,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          26988,
+          27018,
+          27430,
+          27872,
+          28282,
+          28312
+        ]
+      },
+      {
+        "article_id": "article_12",
+        "decision": "경계 유지 권고",
+        "notes": "5·18 기사 앵커·문서 화면을 포함하고 교육감 기사 앵커 첫 화면 982.148초 직전에서 끝납니다. STT의 다음 첫 이름 시각은 980.128~983.108초 저에너지 구간과 충돌하므로 그대로 경계를 앞당기지 않았습니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_12.jpg",
+          "시작 시각": 944.177,
+          "종료 시각(제외)": 982.148,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          28282,
+          28312,
+          28670,
+          29059,
+          29420,
+          29450
+        ]
+      },
+      {
+        "article_id": "article_13",
+        "decision": "종료 경계 수정 권고",
+        "notes": "현재 종료 1022.188초는 다음 기사 앵커가 아니라 이 기사 안에서 참배 인물 화면이 기념탑 화면으로 바뀌는 지점입니다. 기념탑의 마지막 화면 1022.989초까지 포함하고 1023.022초를 제외 종료로 바꾸도록 제안합니다. 14번 시작도 함께 수정해야 합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_13.jpg",
+          "시작 시각": 982.148,
+          "종료 시각(제외)": 1022.188,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          29420,
+          29450,
+          29830,
+          30267,
+          30620,
+          30650
+        ],
+        "suggested_end_frame_index_exclusive": 30660
+      },
+      {
+        "article_id": "article_14",
+        "decision": "시작 경계 수정 권고",
+        "notes": "현재 시작 뒤 약 0.83초에는 이전 교육감 기사의 기념탑 화면이 남습니다. 원본 1023.022초에 목포시장 시위 기사를 소개하는 앵커 화면이 처음 나옵니다. 시작을 25프레임 뒤로 옮기고 13번 종료도 같은 경계로 맞추도록 제안합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_14.jpg",
+          "시작 시각": 1022.188,
+          "종료 시각(제외)": 1056.923,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          30620,
+          30650,
+          31019,
+          31319,
+          31661,
+          31691
+        ],
+        "suggested_start_frame_index": 30660
+      },
+      {
+        "article_id": "article_15",
+        "decision": "제목 수정 권고 · 경계 유지",
+        "notes": "화면 제목은 ‘조선내화’인데 후보 제목은 ‘조선내와’로 잘못 적혀 있습니다. 종료 다음 화면은 앵커가 아니라 구독 안내 엔드카드입니다. 기존 Qwen의 종료 설명은 틀렸지만 현재 1096.429초 제외 종료는 기사와 엔드카드를 구분합니다.",
+        "human_verified": false,
+        "evidence": {
+          "원본 장면 검토": "ai_review_evidence/article_15.jpg",
+          "시작 시각": 1056.923,
+          "종료 시각(제외)": 1096.429,
+          "검토 방법": "시작·종료 직전/직후 원본 프레임, 기사 중간 표본, 전체 전사, 경계 음성 에너지 대조. 직접 청취 아님."
+        },
+        "reviewed_original_frames": [
+          31661,
+          31691,
+          32068,
+          32465,
+          32845,
+          32875
+        ],
+        "suggested_title": "옛 조선내화 목포공장 부지 복합문화공간 조성"
+      }
+    ]
+  }
+}

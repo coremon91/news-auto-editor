@@ -1,0 +1,43 @@
+{
+  "human_verified": false,
+  "automatic_boundary_changes": 0,
+  "findings": [
+    {
+      "article_id": "article_01",
+      "issue": "program_greeting_included",
+      "current_start_sec": 54.988,
+      "stt_article_start_estimate_sec": 59.68,
+      "status": "requires_original_audio_review"
+    },
+    {
+      "article_id": "article_03",
+      "edge": "end",
+      "time_sec": 387.087,
+      "issue": "estimated_word_crossing",
+      "words": [
+        {
+          "start_sec": 386.1,
+          "end_sec": 387.3,
+          "text": " 광주",
+          "probability": 0.634765625
+        }
+      ],
+      "status": "needs_original_audio_review"
+    },
+    {
+      "article_id": "article_04",
+      "edge": "start",
+      "time_sec": 387.087,
+      "issue": "estimated_word_crossing",
+      "words": [
+        {
+          "start_sec": 386.1,
+          "end_sec": 387.3,
+          "text": " 광주",
+          "probability": 0.634765625
+        }
+      ],
+      "status": "needs_original_audio_review"
+    }
+  ]
+}

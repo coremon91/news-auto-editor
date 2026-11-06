@@ -1,3 +1,17 @@
+# KBC 뉴스 자동 편집
+
+현재 개발 기준은 [v4 프로젝트 상태](v4/PROJECT_STATUS.md)와 [개선 로드맵](v4/ROADMAP.md)입니다.
+
+- 로컬 Qwen + Whisper + 영상 분석 + 사람 검수 기반 편집
+- 2026-11-06 기준 검수 확정본 및 기술 검증 기록 보존
+- 자동 피드백 저장, 사례 검색, 3방송일 단위 LoRA는 다음 개발 단계이며 아직 연결되지 않았습니다.
+- 원본 영상, 최종 MP4, 모델 가중치는 Git에 포함하지 않습니다.
+- [버전 관리 규칙](v4/VERSION_CONTROL.md)
+
+## 기존 Shin 프로젝트 문서
+
+아래 기존 구현과 이력은 그대로 보존합니다. v4의 실행 설명과 혼동하지 마세요.
+
 # Shin — News Auto Cut Editor
 
 OCR + STT + [Upsample Anything](https://github.com/seominseok0429/Upsample-Anything_Pytorch) (KAIST)으로

@@ -1,0 +1,32 @@
+[
+  {
+    "name": "huggingface-hub",
+    "version": "2.3.0",
+    "file": "huggingface_hub-2.3.0-py3-none-any.whl",
+    "sha256": "5da369600233568a126eb5578754935b2add9446b42d9e2fc0927d56840ac1a5"
+  },
+  {
+    "name": "filelock",
+    "version": "4.2.4",
+    "file": "filelock-4.2.4-py3-none-any.whl",
+    "sha256": "301241438c57936ef93f4243a94f2559022268bfcf9b375a9a72eb0f8db8358e"
+  },
+  {
+    "name": "fsspec",
+    "version": "2026.7.0",
+    "file": "fsspec-2026.7.0-py3-none-any.whl",
+    "sha256": "b57ddbafedfaef7018c1ecab32aa200a9d7ca26b77965f64e48b70061249d279"
+  },
+  {
+    "name": "hf-xet",
+    "version": "1.7.1",
+    "file": "hf_xet-1.7.1-cp38-abi3-win_amd64.whl",
+    "sha256": "d6e2c99e5dc7d6fa301e92e79a4f02cf962620dfc9fef84b687df597845cd72a"
+  },
+  {
+    "name": "anyio",
+    "version": "4.15.1",
+    "file": "anyio-4.15.1-py3-none-any.whl",
+    "sha256": "6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101"
+  }
+]

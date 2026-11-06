@@ -1,0 +1,53 @@
+{
+  "schema_version": "kbc.evaluation.v1",
+  "status": "blocked_human_review",
+  "source_identity": {
+    "schema_version": "kbc.asset/1",
+    "asset_id": "l8kl_k2YpoY",
+    "broadcast_date": "2026-10-28",
+    "split": "dev",
+    "source_path": "D:\\data\\kbc\\l8kl_k2YpoY.webm",
+    "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+    "source_bytes": 129731208,
+    "container_duration_sec": 1116.428,
+    "video_codec": "libdav1d",
+    "video_width": 1280,
+    "video_height": 720,
+    "video_fps": 29.97002997002997,
+    "audio_codec": "opus",
+    "audio_rate": 48000,
+    "audio_channels": 2,
+    "source_url": "https://www.youtube.com/watch?v=l8kl_k2YpoY",
+    "inspected_at": "2026-11-03T08:37:04+09:00",
+    "video_origin_sec": 0.0,
+    "original_audio_first_sample_sec": 0.007,
+    "duration_sec": 1116.428,
+    "time_axis": "seconds from first decoded source video frame, retained throughout all derived assets"
+  },
+  "modules": {
+    "scenes": {
+      "status": "blocked_human_review",
+      "reason": "No explicitly supplied human annotation module"
+    },
+    "faces": {
+      "status": "blocked_human_review",
+      "reason": "No explicitly supplied human annotation module"
+    },
+    "stt": {
+      "status": "blocked_human_review",
+      "reason": "No explicitly supplied human annotation module"
+    },
+    "articles": {
+      "status": "blocked_human_review",
+      "reason": "No explicitly supplied human annotation module"
+    }
+  },
+  "policy": {
+    "no_auto_reference": true,
+    "old_baseline_labels_read": false,
+    "matching": "Maximum cardinality one-to-one augmenting paths with deterministic local quality preference; not globally minimum boundary cost",
+    "missing_metrics": "Omitted, never zero",
+    "independence": "Seeded agreement is conditional, not independent accuracy"
+  },
+  "generated_at": "2026-11-03T08:46:52.349684+00:00"
+}

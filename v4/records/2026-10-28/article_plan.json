@@ -1,0 +1,126 @@
+{
+  "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+  "articles": [
+    {
+      "title": "광주 도시철도 2호선 공사비 및 사회적 비용 증가",
+      "first_line": 8,
+      "last_line": 26,
+      "article_id": "article_01",
+      "rough_start_sec": 59.68,
+      "rough_end_sec": 209.1
+    },
+    {
+      "title": "광주 무상급식 예산 편성 및 재정난 논란",
+      "first_line": 27,
+      "last_line": 35,
+      "article_id": "article_02",
+      "rough_start_sec": 210.91,
+      "rough_end_sec": 252.94
+    },
+    {
+      "title": "경찰의 잘못된 판례 인용으로 인한 무혐의 처리 논란",
+      "first_line": 36,
+      "last_line": 54,
+      "article_id": "article_03",
+      "rough_start_sec": 255.46,
+      "rough_end_sec": 386.1
+    },
+    {
+      "title": "광주 도심 80대 고령 운전자 SUV 어린이집 돌진 사고",
+      "first_line": 55,
+      "last_line": 71,
+      "article_id": "article_04",
+      "rough_start_sec": 386.1,
+      "rough_end_sec": 479.93
+    },
+    {
+      "title": "광주 북구 말바우시장 쓰레기 배출 실명제 시범 운영",
+      "first_line": 72,
+      "last_line": 90,
+      "article_id": "article_05",
+      "rough_start_sec": 481.97,
+      "rough_end_sec": 611.08
+    },
+    {
+      "title": "광양 매실 스파클링 와인 해외 수출 및 부가가치 기대",
+      "first_line": 91,
+      "last_line": 106,
+      "article_id": "article_06",
+      "rough_start_sec": 612.88,
+      "rough_end_sec": 722.89
+    },
+    {
+      "title": "지지앤 노사 갈등 중재안 수용 및 단식 농성 이송",
+      "first_line": 107,
+      "last_line": 110,
+      "article_id": "article_07",
+      "rough_start_sec": 725.23,
+      "rough_end_sec": 766.91
+    },
+    {
+      "title": "지방거점 국립대 수시 지원 내신 상위권 증가 분석",
+      "first_line": 111,
+      "last_line": 117,
+      "article_id": "article_08",
+      "rough_start_sec": 768.76,
+      "rough_end_sec": 823.83
+    },
+    {
+      "title": "반도체 클러스터 대비 광역교통망 확충 계획",
+      "first_line": 118,
+      "last_line": 125,
+      "article_id": "article_09",
+      "rough_start_sec": 823.83,
+      "rough_end_sec": 859.69
+    },
+    {
+      "title": "8월 출생아 수 전국 증가 속 광주권 감소",
+      "first_line": 126,
+      "last_line": 134,
+      "article_id": "article_10",
+      "rough_start_sec": 862.27,
+      "rough_end_sec": 898.33
+    },
+    {
+      "title": "2026 국제광융합엑스포 광주 개막",
+      "first_line": 135,
+      "last_line": 138,
+      "article_id": "article_11",
+      "rough_start_sec": 901.71,
+      "rough_end_sec": 941.91
+    },
+    {
+      "title": "5.18 왜곡 혐의 지만원 구속 및 재단 처벌 촉구",
+      "first_line": 139,
+      "last_line": 145,
+      "article_id": "article_12",
+      "rough_start_sec": 944.86,
+      "rough_end_sec": 979.82
+    },
+    {
+      "title": "영호남 교육감 광주 학생독립운동 기념탑 참배",
+      "first_line": 146,
+      "last_line": 153,
+      "article_id": "article_13",
+      "rough_start_sec": 979.82,
+      "rough_end_sec": 1020.07
+    },
+    {
+      "title": "목포시장 국립의대 후보 선정 관련 1인 시위",
+      "first_line": 154,
+      "last_line": 160,
+      "article_id": "article_14",
+      "rough_start_sec": 1020.07,
+      "rough_end_sec": 1055.02
+    },
+    {
+      "title": "옛 조선내와 목포공장 부지 복합문화공간 조성",
+      "first_line": 161,
+      "last_line": 167,
+      "article_id": "article_15",
+      "rough_start_sec": 1057.26,
+      "rough_end_sec": 1096.12
+    }
+  ],
+  "human_verified": false
+}

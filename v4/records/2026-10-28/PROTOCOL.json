@@ -1,0 +1,37 @@
+{
+  "schema_version": "kbc.refinement-protocol/1",
+  "asset_id": "l8kl_k2YpoY",
+  "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+  "scope": "2026-10-28 development broadcast only",
+  "editorial_rule": "Each article includes its own anchor introduction through reporter sign-off or final brief sentence; exclude headlines/greetings/outro; do not fix article count.",
+  "stages": [
+    "all-native-frame PySceneDetect candidates",
+    "YuNet face location/size only",
+    "existing Whisper timestamps on original-video axis",
+    "source-only local Qwen proposals",
+    "original-frame/audio review and explicit corrections",
+    "human-reviewed per-module evaluation"
+  ],
+  "no_identity_recognition": true,
+  "training": false,
+  "lora": false,
+  "scheduling": false,
+  "old_prediction_or_gold_input": false,
+  "human_review_required_for_final_cuts": true,
+  "no_accuracy_without_scoped_human_annotations": true,
+  "technical_decode_success_is_not_editorial_accuracy": true,
+  "source_samples_note": "5-second regular images are supplementary context only; scene detection processes every native frame.",
+  "status": "human_reviewed_final_export_complete",
+  "blocking_items": [
+    "Other module error rates still require their own human annotations; not requested in this final export."
+  ],
+  "latest_human_final": {
+    "path": "D:\\data\\kbc\\v4\\runs\\refinement_20261103_1028\\final_human_20261106_094622",
+    "reviewer": "신상주",
+    "reviewed_at": "2026-11-06T00:46:22.173Z",
+    "articles": 15,
+    "source_sha256": "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4",
+    "independent_reference": false,
+    "technical_verification": "passed"
+  }
+}
