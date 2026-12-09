@@ -27,9 +27,12 @@ LABEL_SOURCES = ('audio_match', 'human_review')
 
 
 def _anchor(value, name):
+    """female/male pass through; unnamed clusters (e.g. "anchor_A") count as unknown."""
     if value is None or value in ANCHORS:
         return value
-    raise ValueError(f'{name}: anchor must be female, male or null')
+    if isinstance(value, str):
+        return None
+    raise ValueError(f'{name}: anchor must be a string or null')
 
 
 def _article(raw, i, frame_count):

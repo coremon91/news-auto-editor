@@ -107,8 +107,10 @@ def _anchors(doc, sha):
     out = []
     for i, f in enumerate(doc.get('faces', [])):
         anchor = f.get('anchor')
-        if anchor not in ('female', 'male', None):
-            raise ValueError(f'anchors.faces[{i}].anchor must be female/male/null')
+        if anchor is not None and not isinstance(anchor, str):
+            raise ValueError(f'anchors.faces[{i}].anchor must be a string or null')
+        if anchor not in ('female', 'male'):
+            anchor = None  # unnamed clusters ("anchor_A") or non-anchor faces
         row = {'time_sec': _round(check_number(f.get('time_sec'), f'anchors.faces[{i}].time_sec', 0)),
                'anchor': anchor}
         bbox = f.get('bbox_normalized')

@@ -123,8 +123,12 @@ class LabelTests(TempDir):
         write(self.tmp / 'bad1.json', bad)
         with self.assertRaises(ValueError):
             load_label(self.tmp / 'bad1.json')
+        named = copy.deepcopy(doc)
+        named['articles'][0]['anchor'] = 'anchor_A'  # stage 1 before naming clusters
+        write(self.tmp / 'named.json', named)
+        self.assertIsNone(load_label(self.tmp / 'named.json')['articles'][0]['anchor'])
         bad = copy.deepcopy(doc)
-        bad['articles'][0]['anchor'] = 'unknown'
+        bad['articles'][0]['anchor'] = 3
         write(self.tmp / 'bad2.json', bad)
         with self.assertRaises(ValueError):
             load_label(self.tmp / 'bad2.json')
