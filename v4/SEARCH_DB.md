@@ -5,6 +5,7 @@
 - 코드: `search_db.py`(DB·검색·CLI), `search_text.py`(한국어 분석), `search_tagger.py`(LLM 태깅 인터페이스)
 - 테스트: `python -m pytest v4/test_search_db.py` (LLM 대신 목 태거 사용, 네트워크·GPU 불필요)
 - DB 파일(`*.sqlite`)은 Git에 넣지 않는다.
+- 지원 Python: **3.8 이상** (3.8, 3.9, 3.13에서 테스트). 표준 라이브러리 `sqlite3`에 FTS5가 들어 있어야 하며, python.org Windows 배포본에는 기본 포함이다.
 
 ## 저장 항목
 

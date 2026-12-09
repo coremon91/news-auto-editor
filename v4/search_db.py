@@ -728,7 +728,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 anchor=args.anchor, limit=args.limit,
             )
             if args.json:
-                print(json.dumps([asdict(h) | {"link": h.link} for h in hits], ensure_ascii=False, indent=2))
+                print(json.dumps([{**asdict(h), "link": h.link} for h in hits], ensure_ascii=False, indent=2))
             elif not hits:
                 print("검색 결과가 없습니다.")
             else:

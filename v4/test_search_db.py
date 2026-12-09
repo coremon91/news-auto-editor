@@ -3,6 +3,8 @@
 실행: python -m pytest v4/test_search_db.py  (또는 python v4/test_search_db.py)
 """
 
+from __future__ import annotations
+
 import io
 import json
 import sys
