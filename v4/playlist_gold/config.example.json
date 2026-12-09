@@ -1,0 +1,84 @@
+{
+  "_comment": "Copy to config.json and edit. Relative paths are relative to this file. role must be broadcast or clip; swap them here if the playlist roles turn out the other way round.",
+  "data_root": "D:\\data\\kbc\\playlists",
+  "playlists": [
+    {
+      "id": "PLksVplp0JSVp7F-n9fBIw6vesQUHETP86",
+      "role": "broadcast",
+      "label": "A"
+    },
+    {
+      "id": "PLksVplp0JSVrcbk1MesDsZoa8RiAIdo3i",
+      "role": "clip",
+      "label": "B"
+    }
+  ],
+  "tools": {
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe",
+    "yt_dlp": [
+      "python",
+      "-m",
+      "yt_dlp"
+    ]
+  },
+  "download": {
+    "format": {
+      "broadcast": "bv*[height<=720]+ba/b[height<=720]/b",
+      "clip": "bv*[height<=720]+ba/b[height<=720]/b"
+    },
+    "merge_output_format": "mp4",
+    "sub_langs": "ko.*,ko",
+    "js_runtimes": "node",
+    "cookies_from_browser": null,
+    "cookies_file": null,
+    "sleep_interval_sec": 2
+  },
+  "date": {
+    "sources": [
+      "title",
+      "release_date",
+      "upload_date"
+    ],
+    "overrides_csv": "date_overrides.csv"
+  },
+  "match": {
+    "sample_rate": 16000,
+    "hop_sec": 0.02,
+    "anchor_sec": 8.0,
+    "chunk_sec": 1.0,
+    "chunk_threshold": 0.35,
+    "date_window_days": 1,
+    "review_confidence": 0.6,
+    "min_distinctiveness": 0.15,
+    "anchor_agreement_sec": 0.12,
+    "overlap_tolerance_sec": 0.5,
+    "video_fps": 29.97002997002997
+  },
+  "faces": {
+    "yunet_model": "models/face_detection_yunet_2023mar.onnx",
+    "sface_model": "models/face_recognition_sface_2021dec.onnx",
+    "sample_sec": 1.0,
+    "detect_width": 640,
+    "score_threshold": 0.8,
+    "min_face_width_ratio": 0.06,
+    "cluster_similarity": 0.45,
+    "assign_similarity": 0.4,
+    "anchor_count": 2,
+    "anchor_labels": {
+      "A": null,
+      "B": null
+    },
+    "merge_gap_sec": 2.5
+  },
+  "validation": {
+    "broadcast_id": "l8kl_k2YpoY",
+    "gold": "../records/2026-10-28/final/human_review_simple.json",
+    "tolerances_sec": [
+      0.034,
+      0.5,
+      1.0,
+      2.0
+    ]
+  }
+}
