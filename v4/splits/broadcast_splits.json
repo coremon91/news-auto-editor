@@ -1,0 +1,21 @@
+{
+  "schema_version": "kbc.broadcast-splits/1",
+  "seed": "kbc-v4",
+  "val_ratio": 0.1,
+  "test_ratio": 0.1,
+  "assignments": {
+    "2026-10-28": {
+      "split": "val",
+      "assigned_at": "2026-12-09T09:40:45+00:00",
+      "method": "pinned",
+      "asset_ids": [
+        "l8kl_k2YpoY"
+      ],
+      "source_sha256": [
+        "a36411d089317ccd5a39a0e39489dd1fc510d9e52b352a59df0c4210a9fedbe4"
+      ],
+      "clip_video_ids": [],
+      "note": "Owner decision 2026-12-09: already-seen human-reviewed broadcast; validation only, never test."
+    }
+  }
+}

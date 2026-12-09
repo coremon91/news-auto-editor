@@ -23,13 +23,14 @@
 
 ## 실행 (Windows PC, v4 폴더에서)
 ```powershell
-python -m kbc_dataset.build --inputs inputs.json --splits splits\broadcast_splits.json --out datasets --pin 2026-10-28=val
+python -m kbc_dataset.build --inputs inputs.json --splits splits\broadcast_splits.json --out datasets
 ```
 - `--pin DATE=train|val|test`: 아직 배정되지 않은 방송일만 지정할 수 있다. 지정하지 않으면 seed 해시로 배정(기본 val 10%, test 10%).
 - `--window-sec 360 --stride-sec 240`(기본): 6분 창을 4분 간격으로 겹쳐 자른다. `--whole-broadcast`는 방송 1개를 레코드 1개로 만든다.
 
 ## 분할 규칙 (splits/broadcast_splits.json)
 - 단위는 방송일이다. 같은 날짜의 모든 영상은 같은 분할에 들어간다.
+- 2026-10-28 사람 검수 방송은 검증(val)으로 고정되어 있다 (2026-12-09 결정). 이미 본 영상이라 평가(test)로 쓰지 않는다.
 - 파일은 추가만 된다. 한 번 배정된 날짜는 바뀌지 않으므로 평가(test) 방송이 나중에 학습으로 옮겨갈 수 없다. 이 파일은 Git에 커밋해 고정한다.
 - 빌드 때마다 누수 검사: 학습·검증 방송이 평가 방송과 날짜, 원본 sha256, 전체본·기사 클립 영상 ID 중 하나라도 공유하면 실패한다.
 - `retrieval_pool.json`은 과거 사례 검색에 넣어도 되는 방송 목록이다. train만 들어가고 val/test는 빠진다. 추론 대상 방송이 있으면 `splits.retrieval_pool(doc, labels, target=...)`으로 같은 날짜·원본도 뺀다.
