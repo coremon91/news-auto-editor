@@ -23,7 +23,7 @@ DEFAULT_CONFIG = {
         {'id': 'PLksVplp0JSVp7F-n9fBIw6vesQUHETP86', 'role': 'broadcast', 'label': 'A'},
         {'id': 'PLksVplp0JSVrcbk1MesDsZoa8RiAIdo3i', 'role': 'clip', 'label': 'B'},
     ],
-    'tools': {'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe', 'yt_dlp': ['yt-dlp']},
+    'tools': {'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe', 'yt_dlp': ['python', '-m', 'yt_dlp']},
     'download': {
         'format': {
             'broadcast': 'bv*[height<=720]+ba/b[height<=720]/b',

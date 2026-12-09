@@ -31,9 +31,16 @@ def playlist_url(playlist_id):
     return f'https://www.youtube.com/playlist?list={playlist_id}'
 
 
+PYTHON_NAMES = {'python', 'python3', 'python.exe', 'python3.exe', 'py', 'py.exe'}
+
+
 def yt_dlp_base(config):
     tool = config['tools']['yt_dlp']
     cmd = list(tool) if isinstance(tool, list) else [tool]
+    if cmd and cmd[0].lower() in PYTHON_NAMES:
+        # Use the interpreter running this script (the activated venv), not whatever
+        # `python` resolves to on PATH, so `-m yt_dlp` finds the venv's yt-dlp.
+        cmd[0] = sys.executable
     dl = config['download']
     if dl.get('js_runtimes'):
         cmd += ['--js-runtimes', dl['js_runtimes']]
@@ -55,8 +62,9 @@ def dump_playlist(config, playlist, raw_dir):
     lines = [line for line in proc.stdout.decode('utf-8', 'replace').splitlines()
              if line.strip().startswith('{')]
     if not lines:
-        sys.stderr.write(proc.stderr.decode('utf-8', 'replace'))
-        raise RuntimeError(f"yt-dlp returned no entries for {playlist['id']}")
+        detail = proc.stderr.decode('utf-8', 'replace').strip()[-1500:]
+        raise RuntimeError(f"yt-dlp returned no entries for {playlist['id']} "
+                           f'(exit {proc.returncode}):\n{detail}')
     target.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     if proc.returncode:
         print(f"  warning: yt-dlp exit {proc.returncode}; {len(lines)} entries kept "

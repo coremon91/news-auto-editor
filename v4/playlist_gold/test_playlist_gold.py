@@ -117,7 +117,7 @@ def test_yt_dlp_command_options(tmp_path):
     cfg = make_config(tmp_path)
     cfg['download']['cookies_from_browser'] = 'chrome'
     cmd = cp.yt_dlp_base(cfg)
-    assert cmd[:3] == ['yt-dlp', '--js-runtimes', 'node']
+    assert cmd[:5] == [sys.executable, '-m', 'yt_dlp', '--js-runtimes', 'node']
     assert cmd[-2:] == ['--cookies-from-browser', 'chrome']
 
 
