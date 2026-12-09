@@ -28,3 +28,6 @@ __pycache__/
 *.pem
 *.key
 github_checkpoint.json
+
+# kbc_dataset outputs: transcripts stay local, manifests can be committed
+datasets/*/*.jsonl
