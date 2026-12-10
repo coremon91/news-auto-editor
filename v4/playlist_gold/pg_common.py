@@ -17,12 +17,21 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROLES = ('broadcast', 'clip')
 
+# Two full-broadcast playlists (morning and evening) and one article-clip playlist.
+# Clips are a reference for where to cut; the same article can appear as several clips
+# (e.g. female-anchor and male-anchor versions).
+DEFAULT_PLAYLISTS = [
+    {'id': 'PLksVplp0JSVp7F-n9fBIw6vesQUHETP86', 'role': 'broadcast', 'program': 'morningwide',
+     'label': 'KBC 모닝와이드'},
+    {'id': 'PLksVplp0JSVqQmizef1xDz6lp6gLtmdDb', 'role': 'broadcast', 'program': '8news',
+     'label': 'KBC 8뉴스'},
+    {'id': 'PLksVplp0JSVrcbk1MesDsZoa8RiAIdo3i', 'role': 'clip', 'program': 'clip',
+     'label': 'KBC뉴스 기사 클립'},
+]
+
 DEFAULT_CONFIG = {
     'data_root': 'playlist_data',
-    'playlists': [
-        {'id': 'PLksVplp0JSVp7F-n9fBIw6vesQUHETP86', 'role': 'broadcast', 'label': 'A'},
-        {'id': 'PLksVplp0JSVrcbk1MesDsZoa8RiAIdo3i', 'role': 'clip', 'label': 'B'},
-    ],
+    'playlists': DEFAULT_PLAYLISTS,
     'tools': {'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe', 'yt_dlp': ['python', '-m', 'yt_dlp']},
     'download': {
         'format': {
@@ -51,7 +60,27 @@ DEFAULT_CONFIG = {
         'min_distinctiveness': 0.15,
         'anchor_agreement_sec': 0.12,
         'overlap_tolerance_sec': 0.5,
+        'accept_confidence': 0.5,
         'video_fps': 30000 / 1001,
+    },
+    # Step 1: cut each full broadcast at the shots where a news anchor appears.
+    'segment': {
+        'min_gap_sec': 3.0,          # non-anchor picture needed before a new anchor shot
+        'min_article_sec': 25.0,     # shorter segments are flagged short_segment
+        'closing_max_sec': 20.0,     # a last anchor-only segment this short is the sign-off
+        'refine_cut': True,          # snap each start to the exact shot change with FFmpeg
+        'cut_search_pad_sec': 0.2,
+        'min_cut_ratio': 4.0,        # shot change must stand out this much from the frame noise
+    },
+    # Step 2: compare the cut articles with the YouTube clips matched by audio.
+    'verify': {
+        'start_tolerance_sec': 0.5,  # clip with the same anchor intro: start must agree this well
+        'end_tolerance_sec': 1.0,
+        'end_review_sec': 3.0,       # end difference above this needs a human look
+        'inner_margin_sec': 2.0,     # a cut deeper than this inside a clip body is removed
+        'max_intro_sec': 60.0,       # other-anchor version: body starts at most this after the cut
+        'max_greeting_sec': 15.0,    # first article: greeting the clip leaves out
+        'review_unverified': False,  # True: articles without any clip always need review
     },
     'faces': {
         'yunet_model': 'models/face_detection_yunet_2023mar.onnx',
@@ -112,9 +141,14 @@ def validate_config(config):
         if item['id'] in seen:
             raise ValueError(f"duplicate playlist id {item['id']}")
         seen.add(item['id'])
+        item.setdefault('program', item.get('label') or item['id'])
     roles = {item['role'] for item in config['playlists']}
     if roles != set(ROLES):
         raise ValueError(f'config needs a playlist for each role {ROLES}, got {sorted(roles)}')
+
+
+def broadcast_programs(config):
+    return [p['program'] for p in config['playlists'] if p['role'] == 'broadcast']
 
 
 def resolve(config, value):

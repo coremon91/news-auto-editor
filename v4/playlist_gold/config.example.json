@@ -1,16 +1,24 @@
 {
-  "_comment": "Copy to config.json and edit. Relative paths are relative to this file. role must be broadcast or clip; swap them here if the playlist roles turn out the other way round.",
+  "_comment": "Copy to config.json and edit. Relative paths are relative to this file. Two broadcast playlists (morningwide, 8news) are full programs that get cut; the clip playlist holds per-article references (an article may have several anchor versions).",
   "data_root": "D:\\data\\kbc\\playlists",
   "playlists": [
     {
       "id": "PLksVplp0JSVp7F-n9fBIw6vesQUHETP86",
       "role": "broadcast",
-      "label": "A"
+      "program": "morningwide",
+      "label": "KBC 모닝와이드"
+    },
+    {
+      "id": "PLksVplp0JSVqQmizef1xDz6lp6gLtmdDb",
+      "role": "broadcast",
+      "program": "8news",
+      "label": "KBC 8뉴스"
     },
     {
       "id": "PLksVplp0JSVrcbk1MesDsZoa8RiAIdo3i",
       "role": "clip",
-      "label": "B"
+      "program": "clip",
+      "label": "KBC뉴스 기사 클립"
     }
   ],
   "tools": {
@@ -53,7 +61,25 @@
     "min_distinctiveness": 0.15,
     "anchor_agreement_sec": 0.12,
     "overlap_tolerance_sec": 0.5,
+    "accept_confidence": 0.5,
     "video_fps": 29.97002997002997
+  },
+  "segment": {
+    "min_gap_sec": 3.0,
+    "min_article_sec": 25.0,
+    "closing_max_sec": 20.0,
+    "refine_cut": true,
+    "cut_search_pad_sec": 0.2,
+    "min_cut_ratio": 4.0
+  },
+  "verify": {
+    "start_tolerance_sec": 0.5,
+    "end_tolerance_sec": 1.0,
+    "end_review_sec": 3.0,
+    "inner_margin_sec": 2.0,
+    "max_intro_sec": 60.0,
+    "max_greeting_sec": 15.0,
+    "review_unverified": false
   },
   "faces": {
     "yunet_model": "models/face_detection_yunet_2023mar.onnx",

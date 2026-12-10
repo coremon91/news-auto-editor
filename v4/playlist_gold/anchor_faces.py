@@ -233,15 +233,40 @@ def cmd_extract(config, ids, force):
         print(f"  faces kept: {len(arrays['score'])}")
 
 
-def load_faces(config):
+def load_faces(config, ids=None):
     face_dir = pg.data_root(config) / 'faces'
     data = {}
     for path in sorted(face_dir.glob('*.npz')):
+        if ids and path.stem not in ids:
+            continue
         with np.load(path) as z:
             data[path.stem] = {k: z[k] for k in z.files}
     if not data:
         raise FileNotFoundError(f'No face files in {face_dir}; run extract first')
     return data
+
+
+def load_anchor_clusters(config):
+    path = pg.data_root(config) / 'faces' / 'anchors.json'
+    if not path.exists():
+        raise FileNotFoundError(f'{path} not found; run `python anchor_faces.py cluster` first')
+    return pg.read_json(path)['anchors']
+
+
+def anchor_names(config, anchors, female_ref=None, male_ref=None):
+    names = resolve_labels(config, anchors, female_ref, male_ref)
+    return [names[a['key']] or f"anchor_{a['key']}" for a in anchors]
+
+
+def faces_to_intervals(config, d, anchors, label_of):
+    """Per-face anchor names and merged on-screen anchor intervals for one broadcast."""
+    faces_cfg = config['faces']
+    cents = np.array([a['centroid'] for a in anchors], dtype=np.float32)
+    idx, score = assign_faces(d['embedding'], cents, faces_cfg['assign_similarity'])
+    per_face = [label_of[i] if i >= 0 else None for i in idx]
+    intervals = presence_intervals(d['time_sec'].tolist(), per_face, float(d['sample_sec']),
+                                   faces_cfg['merge_gap_sec'])
+    return per_face, score, intervals
 
 
 def cmd_cluster(config, per_video=600, seed=0):
@@ -296,22 +321,15 @@ def resolve_labels(config, anchors, female_ref=None, male_ref=None):
 
 
 def cmd_assign(config, female_ref=None, male_ref=None):
-    faces_cfg = config['faces']
     root = pg.data_root(config)
-    clusters = pg.read_json(root / 'faces' / 'anchors.json')
-    anchors = clusters['anchors']
-    names = resolve_labels(config, anchors, female_ref, male_ref)
-    unnamed = [k for k, v in names.items() if not v]
+    anchors = load_anchor_clusters(config)
+    label_of = anchor_names(config, anchors, female_ref, male_ref)
+    unnamed = [a['key'] for a, name in zip(anchors, label_of) if name.startswith('anchor_')]
     if unnamed:
         print(f'warning: anchors {unnamed} have no female/male label; using anchor_<key>')
-    label_of = [names[a['key']] or f"anchor_{a['key']}" for a in anchors]
-    cents = np.array([a['centroid'] for a in anchors], dtype=np.float32)
     for vid, d in load_faces(config).items():
-        idx, score = assign_faces(d['embedding'], cents, faces_cfg['assign_similarity'])
-        per_face = [label_of[i] if i >= 0 else None for i in idx]
+        per_face, score, intervals = faces_to_intervals(config, d, anchors, label_of)
         times = d['time_sec'].tolist()
-        intervals = presence_intervals(times, per_face, float(d['sample_sec']),
-                                       faces_cfg['merge_gap_sec'])
         labels_path = root / 'labels' / f'{vid}.json'
         sha = None
         if labels_path.exists():

@@ -1,23 +1,29 @@
 # -*- coding: utf-8 -*-
-r"""Find each article clip inside the same-date full broadcast by audio matching.
+r"""Step 2 (audio): find every article clip inside the full broadcasts by audio matching.
 
     python match_clips.py run  --config config.json            # all catalog clips
+    python match_clips.py run  --dates 2026-10-28 --config config.json
     python match_clips.py pair --broadcast FULL.mp4 --clip CLIP.mp4   # one pair, prints JSON
 
-Method: log band-energy features (20 ms hop) -> normalized cross-correlation (FFT) of a head,
-middle and tail window of the clip against the broadcast -> sample-level refinement of the
-head -> per-second coverage check at the found offset. Results:
+Each clip is searched in every broadcast (morningwide and 8news) within date_window_days of
+its date, and every good match is kept: the same report can air in both programs, and the
+same article can exist as several clips (female/male anchor versions). A clip whose anchor
+intro differs from the broadcast's still matches on the report body (`intro_matched: false`).
 
-    <data_root>/matches/matches.json      every clip, chosen broadcast, offsets, scores, flags
-    <data_root>/matches/review_queue.csv  clips that need a human look
+Method: log band-energy features (20 ms hop) -> normalized cross-correlation (FFT) of a head,
+middle and tail window of the clip against the broadcast -> sample-level refinement -> per-
+second coverage check at the found offset. Results:
+
+    <data_root>/matches/matches.json      every clip, all broadcasts tried, offsets, scores
+then verify_cuts.py compares them with the step-1 cuts (segment_broadcast.py) and writes
     <data_root>/labels/<broadcast_id>.json   kbc.boundary-labels/1 (one file per broadcast)
+    <data_root>/matches/review_queue.csv     articles and clips that need a human look
 
 Times are seconds on the broadcast's video axis (first decoded video frame = 0).
 """
 from __future__ import annotations
 
 import argparse
-import csv
 import datetime as dt
 import hashlib
 import json
@@ -28,9 +34,8 @@ from pathlib import Path
 import numpy as np
 import pg_common as pg
 
-REVIEW_FLAGS = {'anchors_disagree', 'head_unmatched', 'tail_unmatched', 'out_of_bounds',
-                'overlap', 'duplicate', 'refine_failed'}
-SOFT_FLAGS = {'refine_failed'}
+# a match with one of these is never used to check a cut
+REJECT_FLAGS = {'anchors_disagree', 'out_of_bounds'}
 
 
 # ---------------------------------------------------------------- features
@@ -171,14 +176,17 @@ def match_pair(b_feat, c_feat, params, searcher=None, b_audio=None, c_audio=None
                         'peak': round(peak, 4), 'second_peak': round(second, 4),
                         'lag_sec': (parabolic(scores, k) - start) * hop})
     if not anchors:
-        return {'status': 'clip_longer_than_broadcast', 'flags': ['out_of_bounds']}
+        return {'status': 'clip_longer_than_broadcast', 'flags': ['out_of_bounds'],
+                'confidence': 0.0}
     best = max(anchors, key=lambda a: a['peak'])
     lag = best['lag_sec']
     flags = []
     tol = params['anchor_agreement_sec']
     strong = [a for a in anchors if a['peak'] >= params['chunk_threshold']]
-    if any(abs(a['lag_sec'] - lag) > tol for a in strong) or len(strong) < len(anchors):
-        flags.append('anchors_disagree')
+    if any(abs(a['lag_sec'] - lag) > tol for a in strong):
+        flags.append('anchors_disagree')  # clip pieces sit in different places: edited clip
+    elif len(strong) < len(anchors):
+        flags.append('partial')  # e.g. the other anchor's intro does not match; not an error
     distinct = 1.0 - max(0.0, best['second_peak']) / best['peak'] if best['peak'] > 0 else 0.0
 
     refine_score = None
@@ -243,14 +251,17 @@ def median_score(chunk_scores):
     return round(float(np.median(valid)), 4) if valid.size else None
 
 
+def accepted(result, params):
+    """True when this clip position is good enough to check a cut."""
+    return (result.get('status') == 'matched'
+            and result['confidence'] >= params['accept_confidence']
+            and result['distinctiveness'] >= params['min_distinctiveness']
+            and not set(result['flags']) & REJECT_FLAGS)
+
+
 def needs_review(result, params):
-    if result.get('status') != 'matched':
-        return True
-    if result['confidence'] < params['review_confidence']:
-        return True
-    if result['distinctiveness'] < params['min_distinctiveness']:
-        return True
-    return bool(set(result['flags']) & (REVIEW_FLAGS - SOFT_FLAGS))
+    """Kept for the `pair` command: a clip position that cannot be used as is."""
+    return not accepted(result, params) or result['confidence'] < params['review_confidence']
 
 
 # ---------------------------------------------------------------- media cache
@@ -260,6 +271,7 @@ class Media:
         self.params = config['match']
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self._audio = {}
+        self._pinned = {}
 
     def _key(self, path):
         stat = Path(path).stat()
@@ -267,13 +279,24 @@ class Media:
                           self.params['sample_rate'], self.params['hop_sec'], 'v1'])
         return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
+    def _load(self, path):
+        tools = self.config['tools']
+        return (pg.load_audio(path, self.params['sample_rate'], tools['ffmpeg']),
+                pg.probe_start_offset(path, tools['ffprobe']))
+
+    def pin(self, path):
+        """Keep one long broadcast decoded while its clips are matched."""
+        if path not in self._pinned:
+            self._pinned = {path: self._load(path)}
+        return self._pinned[path]
+
     def audio(self, path):
+        if path in self._pinned:
+            return self._pinned[path]
         if path not in self._audio:
-            if len(self._audio) > 2:
+            if len(self._audio) > 8:
                 self._audio.clear()
-            tools = self.config['tools']
-            self._audio[path] = (pg.load_audio(path, self.params['sample_rate'], tools['ffmpeg']),
-                                 pg.probe_start_offset(path, tools['ffprobe']))
+            self._audio[path] = self._load(path)
         return self._audio[path]
 
     def features(self, path):
@@ -290,31 +313,42 @@ class Media:
 
 
 def to_video_axis(result, b_offset, c_offset):
-    """Convert clip-audio span + lag into broadcast video-axis seconds."""
+    """Convert clip-audio span + lag into broadcast video-axis seconds.
+
+    start/end: the clip's own first/last moment when its head/tail lines up with the broadcast,
+    otherwise the matched part. body_start/body_end: always the matched part only.
+    """
     start_a, end_a = result['span_clip_sec']
+    shift = result['lag_sec'] + b_offset
+    body = (round(start_a + shift, 3), round(end_a + shift, 3))
     if 'head_unmatched' not in result['flags']:
         start_a = -c_offset  # clip's first video frame
-    start = start_a + result['lag_sec'] + b_offset
-    end = end_a + result['lag_sec'] + b_offset
-    return round(start, 3), round(end, 3)
+    return round(start_a + shift, 3), round(end_a + shift, 3), body
+
+
+def place(result, b_offset, c_offset):
+    """Add broadcast-axis times and intro/outro flags to a match_pair result."""
+    if result.get('status') != 'matched':
+        return result
+    start, end, (body_start, body_end) = to_video_axis(result, b_offset, c_offset)
+    result.update({'start_sec': start, 'end_sec': end, 'body_start_sec': body_start,
+                   'body_end_sec': body_end,
+                   'intro_matched': 'head_unmatched' not in result['flags'],
+                   'outro_matched': 'tail_unmatched' not in result['flags']})
+    return result
 
 
 # ---------------------------------------------------------------- whole catalog
-def candidate_broadcasts(clip, broadcasts, window_days):
-    if not clip.get('broadcast_date'):
+def candidate_clips(broadcast, clips, window_days):
+    if not broadcast.get('broadcast_date') or not broadcast.get('local_media'):
         return []
-    day = dt.date.fromisoformat(clip['broadcast_date'])
-    found = []
-    for b in broadcasts:
-        if not b.get('broadcast_date') or not b.get('local_media'):
-            continue
-        diff = abs((dt.date.fromisoformat(b['broadcast_date']) - day).days)
-        if diff <= window_days:
-            found.append((diff, b))
-    return [b for _, b in sorted(found, key=lambda x: x[0])]
+    day = dt.date.fromisoformat(broadcast['broadcast_date'])
+    return [c for c in clips if c.get('broadcast_date') and c.get('local_media')
+            and abs((dt.date.fromisoformat(c['broadcast_date']) - day).days) <= window_days]
 
 
 def match_catalog(config, catalog, only_dates=None, log=print):
+    """Match every clip against every broadcast in its date window. One row per clip."""
     params = config['match']
     root = pg.data_root(config)
     media = Media(config, root / 'cache' / 'features')
@@ -322,175 +356,86 @@ def match_catalog(config, catalog, only_dates=None, log=print):
     broadcasts = [v for v in videos if v['role'] == 'broadcast']
     clips = [v for v in videos if v['role'] == 'clip']
     if only_dates:
+        window = dt.timedelta(days=params['date_window_days'])
+        days = {dt.date.fromisoformat(d) for d in only_dates}
         clips = [c for c in clips if c.get('broadcast_date') in only_dates]
-    searchers = {}
-    results = []
-    for n, clip in enumerate(clips, 1):
-        row = {'clip_video_id': clip['video_id'], 'clip_title': clip.get('title'),
-               'clip_date': clip.get('broadcast_date'), 'clip_url': clip.get('url')}
-        if not clip.get('local_media'):
-            results.append({**row, 'status': 'clip_not_downloaded', 'needs_review': True,
-                            'flags': []})
+        broadcasts = [b for b in broadcasts if b.get('broadcast_date') and any(
+            abs(dt.date.fromisoformat(b['broadcast_date']) - d) <= window for d in days)]
+    rows = {c['video_id']: {'clip_video_id': c['video_id'], 'clip_title': c.get('title'),
+                            'clip_date': c.get('broadcast_date'), 'clip_url': c.get('url'),
+                            'matches': []} for c in clips}
+    anchor_frames = int(round(params['anchor_sec'] / params['hop_sec']))
+    for n, b in enumerate(broadcasts, 1):
+        todo = candidate_clips(b, clips, params['date_window_days'])
+        if not todo:
             continue
-        candidates = candidate_broadcasts(clip, broadcasts, params['date_window_days'])
-        if not candidates:
-            status = 'no_date' if not clip.get('broadcast_date') else 'no_broadcast_for_date'
-            results.append({**row, 'status': status, 'needs_review': True, 'flags': []})
-            continue
+        log(f"[{n}/{len(broadcasts)}] {b['video_id']} {b.get('program')} "
+            f"{b.get('broadcast_date')}: {len(todo)} clips")
         try:
-            best = match_clip(media, searchers, clip, candidates, params)
+            b_audio, b_off = media.pin(b['local_media'])
+            b_feat = media.features(b['local_media'])
         except (RuntimeError, ValueError, OSError) as error:
-            results.append({**row, 'status': 'error', 'error': str(error), 'needs_review': True,
-                            'flags': []})
-            log(f"[{n}/{len(clips)}] {clip['video_id']} ERROR {error}")
+            log(f"  broadcast ERROR {error}")
             continue
-        best['needs_review'] = needs_review(best, params)
-        results.append({**row, **best})
-        log(f"[{n}/{len(clips)}] {clip['video_id']} -> {best.get('broadcast_video_id')} "
-            f"{best.get('start_sec')}~{best.get('end_sec')} conf={best.get('confidence')} "
-            f"{'REVIEW ' + ','.join(best.get('flags', [])) if best['needs_review'] else ''}")
-    mark_overlaps(results, params['overlap_tolerance_sec'])
+        searcher = Searcher(b_feat, anchor_frames)
+        for clip in todo:
+            row = rows[clip['video_id']]
+            try:
+                c_audio, c_off = media.audio(clip['local_media'])
+                result = match_pair(b_feat, media.features(clip['local_media']), params,
+                                    searcher, b_audio, c_audio)
+            except (RuntimeError, ValueError, OSError) as error:
+                row['matches'].append({'broadcast_video_id': b['video_id'], 'status': 'error',
+                                       'error': str(error), 'accepted': False, 'flags': []})
+                continue
+            place(result, b_off, c_off)
+            result.update({'broadcast_video_id': b['video_id'], 'program': b.get('program'),
+                           'broadcast_date': b.get('broadcast_date'),
+                           'accepted': accepted(result, params)})
+            row['matches'].append(result)
+            if result['accepted']:
+                intro = 'same' if result['intro_matched'] else 'other'
+                log(f"  {clip['video_id']} {result['start_sec']}~{result['end_sec']} "
+                    f"conf={result['confidence']} intro={intro}")
+    results = []
+    for clip in clips:
+        row = rows[clip['video_id']]
+        good = [m for m in row['matches'] if m.get('accepted')]
+        if good:
+            row['status'] = 'matched'
+        elif not clip.get('local_media'):
+            row['status'] = 'clip_not_downloaded'
+        elif not clip.get('broadcast_date'):
+            row['status'] = 'no_date'
+        elif not row['matches']:
+            row['status'] = 'no_broadcast_for_date'
+        else:
+            row['status'] = 'no_match'
+        row['accepted_count'] = len(good)
+        best = max(good, key=lambda m: m['confidence']) if good else None
+        row['best'] = best['broadcast_video_id'] if best else None
+        results.append(row)
     return results
 
 
-def match_clip(media, searchers, clip, candidates, params):
-    c_feat = media.features(clip['local_media'])
-    c_audio, c_off = media.audio(clip['local_media'])
-    best = None
-    for b in candidates:
-        if b['video_id'] not in searchers:
-            searchers.clear()  # keep one broadcast in memory
-            b_feat = media.features(b['local_media'])
-            searchers[b['video_id']] = (b_feat, Searcher(
-                b_feat, int(round(params['anchor_sec'] / params['hop_sec']))))
-        b_feat, searcher = searchers[b['video_id']]
-        b_audio, b_off = media.audio(b['local_media'])
-        result = match_pair(b_feat, c_feat, params, searcher, b_audio, c_audio)
-        result['broadcast_video_id'] = b['video_id']
-        result['broadcast_date'] = b['broadcast_date']
-        if result['status'] == 'matched':
-            result['start_sec'], result['end_sec'] = to_video_axis(result, b_off, c_off)
-        if best is None or result.get('confidence', 0) > best.get('confidence', 0):
-            best = result
-        if best.get('confidence', 0) >= 0.9:
-            break
-    return best
+def merge_previous(root, results):
+    """With --dates, keep the earlier rows of clips that were not matched this time."""
+    path = root / 'matches' / 'matches.json'
+    if not path.exists():
+        return results
+    new = {r['clip_video_id'] for r in results}
+    old = [r for r in pg.read_json(path).get('results', [])
+           if r['clip_video_id'] not in new and 'matches' in r]
+    return old + results
 
 
-def mark_overlaps(results, tolerance):
-    by_broadcast = {}
-    for r in results:
-        if r.get('status') == 'matched':
-            by_broadcast.setdefault(r['broadcast_video_id'], []).append(r)
-    for items in by_broadcast.values():
-        items.sort(key=lambda r: r['start_sec'])
-        for a, b in zip(items, items[1:]):
-            overlap = a['end_sec'] - b['start_sec']
-            if overlap > tolerance:
-                same = (abs(a['start_sec'] - b['start_sec']) < 1
-                        and abs(a['end_sec'] - b['end_sec']) < 1)
-                flag = 'duplicate' if same else 'overlap'
-                for r in (a, b):
-                    if flag not in r['flags']:
-                        r['flags'].append(flag)
-                    r['needs_review'] = True
-
-
-def frame_index(sec, fps):
-    return int(round(sec * fps))
-
-
-def build_labels(config, catalog, results):
-    params = config['match']
-    fps = params['video_fps']
-    by_id = {v['video_id']: v for v in catalog['videos']}
-    tools = config['tools']
-    labels = {}
-    for r in results:
-        if r.get('status') != 'matched':
-            continue
-        labels.setdefault(r['broadcast_video_id'], []).append(r)
-    out = {}
-    for bid, items in labels.items():
-        b = by_id[bid]
-        items.sort(key=lambda r: r['start_sec'])
-        duration = media_duration(b['local_media'], tools['ffprobe']) or b.get('duration_sec')
-        articles = []
-        for i, r in enumerate(items, 1):
-            start, end = max(0.0, r['start_sec']), r['end_sec']
-            if duration:
-                end = min(end, float(duration))
-            articles.append({
-                'article_id': f'article_{i:02d}',
-                'title': r.get('clip_title'),
-                'clip_title': r.get('clip_title'),
-                'start_frame_index': frame_index(start, fps),
-                'end_frame_index_exclusive': frame_index(end, fps),
-                'start_sec': round(start, 3),
-                'end_sec': round(end, 3),
-                'confidence': r['confidence'],
-                'needs_review': bool(r['needs_review']),
-                'match_flags': list(r['flags']),
-                'clip_video_id': r['clip_video_id'],
-                'anchor': None,
-            })
-        out[bid] = {
-            'schema_version': 'kbc.boundary-labels/1',
-            'asset_id': bid,
-            'broadcast_date': b.get('broadcast_date'),
-            'title': b.get('title'),
-            'source_url': b.get('url'),
-            'source_sha256': b.get('local_sha256') or (pg.sha256(b['local_media'])
-                                                       if b.get('local_media') else None),
-            'label_source': 'audio_match',
-            'human_verified': False,
-            'generated_at': pg.now(),
-            'match_params': {k: params[k] for k in sorted(params)},
-            'timeaxis': {
-                'unit': 'native_frame', 'fps': fps,
-                'frame_count': frame_index(float(duration), fps) if duration else None,
-                'frame_count_estimated': True,
-                'video_origin_sec': 0,
-                'analysis_duration_sec': float(duration) if duration else None,
-            },
-            'needs_review_count': sum(a['needs_review'] for a in articles),
-            'articles': articles,
-        }
-    return out
-
-
-def media_duration(path, ffprobe='ffprobe'):
-    import subprocess
-    if not path:
-        return None
-    try:
-        out = subprocess.run([pg.find_tool(ffprobe), '-v', 'error', '-show_entries',
-                              'format=duration', '-of', 'json', str(path)],
-                             check=True, capture_output=True).stdout
-        return float(json.loads(out)['format']['duration'])
-    except Exception:  # noqa: BLE001 - duration is optional metadata
-        return None
-
-
-def write_outputs(config, catalog, results):
+def write_outputs(config, catalog, results, log=print):
+    import verify_cuts
     root = pg.data_root(config)
     pg.write_json(root / 'matches' / 'matches.json', {
-        'schema_version': 'kbc.clip-matches/1', 'generated_at': pg.now(),
+        'schema_version': 'kbc.clip-matches/2', 'generated_at': pg.now(),
         'params': config['match'], 'results': results})
-    fields = ['clip_video_id', 'clip_title', 'clip_date', 'broadcast_video_id', 'status',
-              'start_sec', 'end_sec', 'confidence', 'coverage', 'distinctiveness', 'flags',
-              'clip_url']
-    with (root / 'matches' / 'review_queue.csv').open('w', encoding='utf-8-sig',
-                                                       newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction='ignore')
-        writer.writeheader()
-        for r in results:
-            if r.get('needs_review'):
-                writer.writerow({**r, 'flags': ' '.join(r.get('flags', []))})
-    labels = build_labels(config, catalog, results)
-    for bid, obj in labels.items():
-        pg.write_json(root / 'labels' / f'{bid}.json', obj)
-    return labels
+    return verify_cuts.verify_all(config, catalog, results, log=log)
 
 
 def main(argv=None):
@@ -513,8 +458,8 @@ def main(argv=None):
         params = config['match']
         result = match_pair(media.features(args.broadcast), media.features(args.clip), params,
                             None, b_audio, c_audio)
-        if result['status'] == 'matched':
-            result['start_sec'], result['end_sec'] = to_video_axis(result, b_off, c_off)
+        place(result, b_off, c_off)
+        result['accepted'] = accepted(result, params)
         result['needs_review'] = needs_review(result, params)
         json.dump(result, sys.stdout, ensure_ascii=False, indent=2)
         print()
@@ -523,10 +468,13 @@ def main(argv=None):
     catalog = pg.read_json(pg.data_root(config) / 'catalog.json')
     dates = set(args.dates.split(',')) if args.dates else None
     results = match_catalog(config, catalog, dates)
+    if dates:
+        results = merge_previous(pg.data_root(config), results)
     labels = write_outputs(config, catalog, results)
-    matched = sum(r.get('status') == 'matched' for r in results)
-    review = sum(bool(r.get('needs_review')) for r in results)
-    print(f'clips: {len(results)}  matched: {matched}  needs_review: {review}  '
+    matched = sum(r['status'] == 'matched' for r in results)
+    versions = sum(r['accepted_count'] for r in results)
+    print(f'clips: {len(results)}  found in a broadcast: {matched}  '
+          f'(positions: {versions})  not found: {len(results) - matched}  '
           f'broadcast label files: {len(labels)}')
 
 

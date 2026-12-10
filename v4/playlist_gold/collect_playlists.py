@@ -11,7 +11,8 @@ Outputs under data_root:
     media/<role>/<id>.<ext>        downloaded videos, subtitles (.vtt) and .info.json
 
 Playlist roles (broadcast / clip) come from the config, so a wrong assumption is fixed by
-editing the config and re-running `scan`; nothing is re-downloaded.
+editing the config and re-running `scan`; nothing is re-downloaded. There are two broadcast
+playlists (morningwide, 8news); each video keeps its playlist's `program`.
 """
 from __future__ import annotations
 
@@ -104,6 +105,7 @@ def entry_from_info(info, playlist, config, overrides):
     return {
         'video_id': info['id'],
         'role': playlist['role'],
+        'program': playlist.get('program'),
         'playlist_id': playlist['id'],
         'playlist_label': playlist.get('label'),
         'playlist_index': info.get('playlist_index'),
@@ -139,7 +141,7 @@ def build_catalog(config, hash_files=False):
     previous = {}
     if (root / 'catalog.json').exists():
         previous = {v['video_id']: v for v in pg.read_json(root / 'catalog.json')['videos']}
-    videos, missing_raw = [], []
+    videos, missing_raw, seen = [], [], {}
     for playlist in config['playlists']:
         raw = raw_dir / f"{playlist['id']}.jsonl"
         if not raw.exists():
@@ -149,6 +151,10 @@ def build_catalog(config, hash_files=False):
             if not line.strip():
                 continue
             entry = entry_from_info(json.loads(line), playlist, config, overrides)
+            if entry['video_id'] in seen:  # same video in two playlists: keep the first
+                seen[entry['video_id']].setdefault('also_in_playlists', []).append(playlist['id'])
+                continue
+            seen[entry['video_id']] = entry
             old = previous.get(entry['video_id'])
             link_local(entry, media_dir, hash_files=False)
             if hash_files and entry['local_media']:
@@ -164,7 +170,9 @@ def build_catalog(config, hash_files=False):
         'playlists': [{**p, 'url': playlist_url(p['id']),
                        'count': sum(v['playlist_id'] == p['id'] for v in videos)}
                       for p in config['playlists']],
-        'role_assumption_note': 'Roles come from config playlists[].role and are unconfirmed.',
+        'role_note': 'Roles come from config playlists[].role. Broadcast playlists are full '
+                     'programs (morningwide, 8news); clip playlist videos are per-article '
+                     'references and may exist in several anchor versions.',
         'videos': videos,
         'undated': [v['video_id'] for v in videos if not v['broadcast_date']],
     }
@@ -174,8 +182,9 @@ def build_catalog(config, hash_files=False):
 
 
 def write_csv(path, videos):
-    fields = ['video_id', 'role', 'playlist_label', 'broadcast_date', 'date_source', 'title',
-              'duration_sec', 'url', 'subtitle_langs', 'auto_caption_langs_ko', 'local_media']
+    fields = ['video_id', 'role', 'program', 'playlist_label', 'broadcast_date', 'date_source',
+              'title', 'duration_sec', 'url', 'subtitle_langs', 'auto_caption_langs_ko',
+              'local_media']
     with Path(path).open('w', encoding='utf-8-sig', newline='') as stream:
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction='ignore')
         writer.writeheader()
@@ -217,13 +226,23 @@ def download(config, roles, limit=None):
 def summarize(catalog):
     for playlist in catalog['playlists']:
         print(f"{playlist.get('label') or ''} {playlist['id']} role={playlist['role']} "
-              f"videos={playlist['count']}")
-    by_role = {}
+              f"program={playlist.get('program')} videos={playlist['count']}")
+    clip_dates, by_program = set(), {}
     for video in catalog['videos']:
-        if video['broadcast_date']:
-            by_role.setdefault(video['role'], set()).add(video['broadcast_date'])
-    both = by_role.get('broadcast', set()) & by_role.get('clip', set())
+        if not video['broadcast_date']:
+            continue
+        if video['role'] == 'clip':
+            clip_dates.add(video['broadcast_date'])
+        else:
+            by_program.setdefault(video.get('program') or 'broadcast', set()).add(
+                video['broadcast_date'])
+    for program, dates in sorted(by_program.items()):
+        print(f"dates with both {program} and clips: {len(dates & clip_dates)}")
+    both = set().union(*by_program.values()) & clip_dates if by_program else set()
     print(f"dates with both broadcast and clips: {len(both)}")
+    if len(by_program) < 2:
+        print('  note: only one broadcast program found. The default config has two '
+              '(morningwide, 8news); copy config.example.json again if config.json is old.')
     print(f"undated videos: {len(catalog['undated'])} (add them to date.overrides_csv)")
     linked = sum(bool(v['local_media']) for v in catalog['videos'])
     print(f"downloaded: {linked}/{len(catalog['videos'])}")

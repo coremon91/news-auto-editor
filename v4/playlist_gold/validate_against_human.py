@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
-r"""Compare audio-matched boundaries with the 2026-10-28 human-reviewed edit (15 articles).
+r"""Compare the automatic cuts with the 2026-10-28 human-reviewed edit (15 articles).
 
     python validate_against_human.py --config config.json
     python validate_against_human.py --labels D:\...\labels\l8kl_k2YpoY.json \
         --gold ..\records\2026-10-28\final\human_review_simple.json
+
+Two stages are compared when their files exist:
+    step 1  segments/<id>.json  cuts from the anchor shots only (segment_broadcast.py)
+    step 2  labels/<id>.json    the same cuts after the clip check (match_clips.py)
 
 Writes <data_root>/validation/<broadcast_id>.json and .md. The human edit is model-assisted,
 so this measures agreement with the accepted edit, not independent accuracy.
@@ -57,6 +61,7 @@ def compare(gold, pred, fps, tolerances):
             p = pred[pi]
             ds, de = p['start_sec'] - g['start_sec'], p['end_sec'] - g['end_sec']
             row.update({'clip_video_id': p.get('clip_video_id'), 'clip_title': p.get('title'),
+                        'clip_check': p.get('clip_check'),
                         'pred_start_sec': p['start_sec'], 'pred_end_sec': p['end_sec'],
                         'start_error_sec': round(ds, 3), 'end_error_sec': round(de, 3),
                         'start_error_frames': round(ds * fps), 'end_error_frames': round(de * fps),
@@ -77,7 +82,9 @@ def compare(gold, pred, fps, tolerances):
         'gold_articles': len(gold),
         'matched': len(found),
         'missing': [r['article_id'] for r in rows if r.get('missing')],
-        'extra_predictions': [pred[i].get('clip_video_id') for i in extra],
+        'extra_predictions': [pred[i].get('clip_video_id') or pred[i].get('article_id')
+                              or pred[i].get('segment_id') for i in extra],
+        'extra_needs_review': sum(bool(pred[i].get('needs_review')) for i in extra),
         'within_tolerance': {f'{tol}s': {'start': within('start_error_sec', tol),
                                          'end': within('end_error_sec', tol)}
                              for tol in tolerances},
@@ -88,31 +95,40 @@ def compare(gold, pred, fps, tolerances):
         'errors_over_1s': len(big),
         'errors_over_1s_flagged_for_review': sum(bool(r['needs_review']) for r in big),
         'needs_review_total': sum(bool(r['needs_review']) for r in found),
+        'clip_check': {k: sum(r.get('clip_check') == k for r in found)
+                       for k in ('confirmed', 'partly_confirmed', 'no_clip', 'conflict')},
     }
     return rows, summary
 
 
-def markdown(broadcast_id, rows, summary):
-    lines = [f'# 오디오 매칭 vs 사람 검수본 ({broadcast_id})', '',
-             f"- 검수 기사 {summary['gold_articles']}개 중 매칭 {summary['matched']}개, "
-             f"누락 {len(summary['missing'])}개, 검수본에 없는 클립 "
-             f"{len(summary['extra_predictions'])}개",
+STAGE_TITLES = {'segments': '1단계: 앵커 화면으로 자른 결과 (클립 사용 전)',
+                'labels': '2단계: 클립과 비교해 확인한 최종 결과'}
+
+
+def markdown(broadcast_id, rows, summary, stage='labels'):
+    lines = [f'## {STAGE_TITLES.get(stage, stage)} ({broadcast_id})', '',
+             f"- 검수 기사 {summary['gold_articles']}개 중 찾음 {summary['matched']}개, "
+             f"누락 {len(summary['missing'])}개, 검수본에 없는 기사 "
+             f"{len(summary['extra_predictions'])}개 (그중 검수 대상 표시 "
+             f"{summary['extra_needs_review']}개)",
              f"- 시작 오차 중앙값 {summary['median_abs_start_error_sec']}초, "
              f"끝 오차 중앙값 {summary['median_abs_end_error_sec']}초",
              f"- 1초 넘게 어긋난 기사 {summary['errors_over_1s']}개 중 검수 대상 표시 "
-             f"{summary['errors_over_1s_flagged_for_review']}개", '',
+             f"{summary['errors_over_1s_flagged_for_review']}개",
+             "- 클립 확인: " + ', '.join(f'{k} {v}' for k, v in summary['clip_check'].items())
+             if stage == 'labels' else '- 클립 확인: 아직 안 함', '',
              '| 허용 오차 | 시작 일치 | 끝 일치 |', '|---|---|---|']
     for tol, v in summary['within_tolerance'].items():
         lines.append(f"| ±{tol} | {v['start']} | {v['end']} |")
-    lines += ['', '| 기사 | 검수본 제목 | 시작 오차(초) | 끝 오차(초) | IoU | 신뢰도 | 검수 대상 |',
-              '|---|---|---|---|---|---|---|']
+    lines += ['', '| 기사 | 검수본 제목 | 시작 오차(초) | 끝 오차(초) | IoU | 신뢰도 | 클립 확인 '
+              '| 검수 대상 |', '|---|---|---|---|---|---|---|---|']
     for r in rows:
         if r.get('missing'):
-            lines.append(f"| {r['article_id']} | {r['gold_title']} | 누락 | 누락 | | | |")
+            lines.append(f"| {r['article_id']} | {r['gold_title']} | 누락 | 누락 | | | | |")
         else:
             lines.append(f"| {r['article_id']} | {r['gold_title']} | {r['start_error_sec']:+.3f} | "
                          f"{r['end_error_sec']:+.3f} | {r['iou']} | {r['confidence']} | "
-                         f"{'예' if r['needs_review'] else ''} |")
+                         f"{r.get('clip_check') or ''} | {'예' if r['needs_review'] else ''} |")
     lines += ['', '검수본은 모델 보조 후 사람이 확정한 편집본이므로 독립 정확도가 아니라 '
               '확정 편집과의 일치도입니다. 유튜브 클립이 방송 인사·마무리 멘트를 다르게 '
               '포함하면 그만큼 오차로 나타납니다.']
@@ -132,18 +148,26 @@ def main(argv=None):
     gold_path = Path(args.gold) if args.gold else pg.HERE / val['gold']
     gold, fps, gold_asset = load_gold(gold_path)
     broadcast_id = val['broadcast_id'] or gold_asset
-    labels_path = Path(args.labels) if args.labels else \
-        pg.data_root(config) / 'labels' / f'{broadcast_id}.json'
-    if not labels_path.exists():
-        raise SystemExit(f'No labels file {labels_path}. Did match_clips.py find clips for '
-                         f'{broadcast_id}? Check matches/review_queue.csv.')
-    labels = pg.read_json(labels_path)
-    rows, summary = compare(gold, labels['articles'], fps, val['tolerances_sec'])
-    out_dir = Path(args.out_dir) if args.out_dir else pg.data_root(config) / 'validation'
+    root = pg.data_root(config)
+    inputs = {'segments': root / 'segments' / f'{broadcast_id}.json',
+              'labels': Path(args.labels) if args.labels else
+              root / 'labels' / f'{broadcast_id}.json'}
+    inputs = {k: v for k, v in inputs.items() if v.exists()}
+    if not inputs:
+        raise SystemExit(f'No segments/ or labels/ file for {broadcast_id}. Run '
+                         'segment_broadcast.py run and match_clips.py run first.')
+    stages, texts = {}, [f'# 자동 자르기 vs 사람 검수본 ({broadcast_id})', '']
+    for stage, path in inputs.items():
+        doc = pg.read_json(path)
+        pred = doc['articles'] if stage == 'labels' else doc['segments']
+        rows, summary = compare(gold, pred, fps, val['tolerances_sec'])
+        stages[stage] = {'input': str(path), 'summary': summary, 'articles': rows}
+        texts.append(markdown(broadcast_id, rows, summary, stage))
+    out_dir = Path(args.out_dir) if args.out_dir else root / 'validation'
     pg.write_json(out_dir / f'{broadcast_id}.json', {
-        'schema_version': 'kbc.gold-validation/1', 'generated_at': pg.now(),
-        'gold': str(gold_path), 'labels': str(labels_path), 'summary': summary, 'articles': rows})
-    text = markdown(broadcast_id, rows, summary)
+        'schema_version': 'kbc.gold-validation/2', 'generated_at': pg.now(),
+        'gold': str(gold_path), 'stages': stages})
+    text = '\n'.join(texts)
     (out_dir / f'{broadcast_id}.md').write_text(text, encoding='utf-8')
     print(text)
 
