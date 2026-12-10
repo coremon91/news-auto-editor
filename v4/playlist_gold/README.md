@@ -21,6 +21,7 @@
 | `segment_broadcast.py` | **① 자르기**: 앵커 화면이 다시 나오는 곳 = 새 기사 시작. 정확한 화면 전환 프레임으로 맞춤 |
 | `match_clips.py` | **② 확인**: 클립 음성을 같은 날짜(±1일) 모든 전체본에서 찾고, 이어서 `verify_cuts.py` 실행 |
 | `verify_cuts.py` | ①의 자른 결과를 클립 위치와 비교해 확정·수정·검수 표시, `labels/` 저장 |
+| `cut_one_broadcast.py` | 방송 1편을 처음부터 끝까지: 자르기 + 원격 LLM 판단 + 클립과 시작·끝 차이 표 |
 | `validate_against_human.py` | 2026-10-28 사람 검수본(15개 기사)과 ①, ② 결과를 각각 비교 |
 | `config.example.json` | 재생목록, 경로, 임계값 설정 예시 |
 
@@ -109,6 +110,33 @@ python validate_against_human.py
 맞았습니다. 첫 기사는 방송 인사(약 4.2초)가 들어가 어긋났고, 11번 기사(광융합엑스포)는 중간에 앵커가 다시
 나온 917초에서 한 번 더 잘렸습니다. 두 곳 모두 검수 표시가 붙고, 해당 클립이 있으면 ②에서 고쳐집니다.
 (실제 PC에서는 SFace 군집으로 앵커를 찾으므로 결과가 다를 수 있습니다.)
+
+## 한 방송 끝까지 시험 (`cut_one_broadcast.py`)
+
+8뉴스 1편을 골라 **내려받기 → 앵커 얼굴 → 자르기 후보 → 자막 → 원격 LLM 판단 → 클립 비교**를
+명령 하나로 합니다. 재생목록 전체를 받지 않고 그 방송과 같은 날짜 클립만 받습니다.
+
+```powershell
+python cut_one_broadcast.py                      # 클립이 3개 이상 있는 가장 최근 8뉴스를 자동 선택
+python cut_one_broadcast.py --video l8kl_k2YpoY  # 방송 직접 지정
+python cut_one_broadcast.py --mp4                # 기사별 MP4도 만들기
+python cut_one_broadcast.py --no-llm             # LLM 없이 얼굴 규칙만
+python cut_one_broadcast.py --profile nemotron   # 다른 LLM 프로필
+```
+
+- LLM 서버 주소·KEY는 `..\remote_llm\.env`를 그대로 씁니다 (`check_llm.py`가 통과하면 준비 끝).
+- LLM은 얼굴 규칙이 만든 후보 지점마다 앞뒤 45초 자막과 신호(앞뒤 앵커, 바로 앞 기자 클로징
+  "KBC 000입니다", 앵커 연결 말, 끝인사)를 받아 `new_item` / `same_item` / `closing`을 고르고 기사 제목과
+  검색용 핵심어를 붙입니다. 컷 시각 자체는 화면 전환 프레임을 그대로 씁니다. 답이 깨지면 얼굴 규칙대로 둡니다.
+- 자막: 유튜브 한국어 자막(.vtt)을 먼저 쓰고, 없으면 `faster-whisper`가 설치돼 있을 때 그것으로 만듭니다.
+- 앵커 얼굴은 이 방송 안에서 가장 많이 나온 두 얼굴입니다(둘째 얼굴이 첫째의 20% 미만이면 앵커 1명으로 봄).
+  얼굴 모델 파일이 없으면 OpenCV Zoo에서 자동으로 받습니다.
+- 결과 `<data_root>\one_test\<방송ID>\`: `report.md`(기사별 시작·끝 차이 표, "얼굴 규칙만"과 "얼굴 + LLM" 요약),
+  `report.csv`, `items.json`(최종 기사, 제목, 핵심어), `llm_qwen\`(후보별 질문 답), `anchor_A.jpg`/`anchor_B.jpg`,
+  `matches.json`, `mp4\`.
+- 차이 = 우리 컷 − 클립(초). 시작은 앵커 소개까지 같은 클립만 비교하고, 다른 앵커 버전 클립은 본문 위치만 봅니다.
+- 이미 끝난 단계는 건너뜁니다. 단계를 다시 하려면 결과 폴더의 해당 파일(`transcript.json`, `segments_faces.json`,
+  `llm_*\`, `matches.json`)을 지우세요.
 
 ## ② 클립과 비교 (`match_clips.py` → `verify_cuts.py`)
 
