@@ -35,6 +35,7 @@ V4 = GUI.parent
 REMOTE = V4 / 'remote_llm'
 PG = V4 / 'playlist_gold'
 TOOLS_DIR = GUI / 'tools'
+LOG_DIR = GUI / 'logs'          # 작업 기록 (깃에 안 올라감)
 
 sys.path.insert(0, str(REMOTE))
 import llm_client as lc  # noqa: E402
@@ -42,6 +43,20 @@ import llm_client as lc  # noqa: E402
 TOKEN = secrets.token_urlsafe(24)   # 이 화면에서 보낸 요청만 받기 위한 표 (다른 웹사이트가 몰래 버튼을 누르지 못하게)
 ENV_KEYS = ('LLM_HOST', 'LLM_PORT', 'LLM_MODEL', 'LLM_API_KEY')
 VIDEO_ID = re.compile(r'^[A-Za-z0-9_-]{6,20}$')
+
+
+# ================================================================ 기록 파일
+_log_lock = threading.Lock()
+
+
+def server_log(text):
+    """gui/logs/gui_server.log 에 한 줄 남깁니다 (화면이 왜 꺼졌는지 나중에 알 수 있게)."""
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        with _log_lock, open(LOG_DIR / 'gui_server.log', 'a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + text.rstrip() + '\n')
+    except OSError:
+        pass
 
 
 # ================================================================ .env 읽기/쓰기
@@ -157,6 +172,7 @@ class Job:
         self.ended = None
         self.code = None
         self.seq = 0             # 작업 번호 (새 작업이면 화면이 로그를 비움)
+        self.log_file = None
 
     def running(self):
         return self.proc is not None and self.proc.poll() is None
@@ -173,9 +189,18 @@ class Job:
             self.lines = ['> ' + ' '.join(shown), '']
             self.partial = False
             self.started, self.ended, self.code = time.time(), None, None
+            self.log_file = None
+            try:
+                LOG_DIR.mkdir(parents=True, exist_ok=True)
+                name = re.sub(r'[^0-9A-Za-z가-힣_-]+', '_', title).strip('_')
+                self.log_file = LOG_DIR / f'{time.strftime("%Y%m%d_%H%M%S")}_{name}.log'
+                self.log_file.write_text(self.lines[0] + '\n', encoding='utf-8')
+            except OSError:
+                self.log_file = None
             self.proc = subprocess.Popen(
                 cmd, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+            server_log(f'작업 시작 #{self.seq} {title} pid={self.proc.pid} 기록={self.log_file}')
             threading.Thread(target=self._pump, args=(self.proc, self.seq), daemon=True).start()
 
     def _add(self, text, progress):
@@ -185,31 +210,44 @@ class Job:
             else:
                 self.lines.append(text)
             self.partial = progress
+            if not progress and self.log_file:
+                try:
+                    with open(self.log_file, 'a', encoding='utf-8') as f:
+                        f.write(text + '\n')
+                except OSError:
+                    pass
             if len(self.lines) > 20000:
                 del self.lines[:5000]
 
     def _pump(self, proc, seq):
         buf = b''
-        while True:
-            chunk = proc.stdout.read1(4096) if hasattr(proc.stdout, 'read1') else proc.stdout.read(1)
-            if not chunk:
-                break
-            buf += chunk
+        try:
             while True:
-                m = re.search(rb'\r\n|\n|\r', buf)
-                if not m:
+                chunk = proc.stdout.read1(4096) if hasattr(proc.stdout, 'read1') else proc.stdout.read(1)
+                if not chunk:
                     break
-                line, sep, buf = buf[:m.start()], m.group(0), buf[m.end():]
-                self._add(decode(line), sep == b'\r')
-        if buf:
-            self._add(decode(buf), False)
+                buf += chunk
+                while True:
+                    m = re.search(rb'\r\n|\n|\r', buf)
+                    if not m:
+                        break
+                    line, sep, buf = buf[:m.start()], m.group(0), buf[m.end():]
+                    self._add(decode(line), sep == b'\r')
+            if buf:
+                self._add(decode(buf), False)
+        except Exception as e:  # noqa: BLE001  (기록만 하고 화면은 계속 살림)
+            server_log(f'작업 #{seq} 출력 읽기 오류: {e!r}')
         code = proc.wait()
+        server_log(f'작업 끝 #{seq} 종료 코드 {code}')
         with self.lock:
             if seq == self.seq:
                 self.code, self.ended = code, time.time()
                 self.partial = False
-                self.lines.append('')
-                self.lines.append('[끝] 잘 끝났습니다.' if code == 0 else f'[끝] 문제가 있었습니다 (종료 코드 {code}). 위의 빨간 줄을 보세요.')
+        if seq == self.seq:
+            self._add('', False)
+            self._add('[끝] 잘 끝났습니다.' if code == 0 else f'[끝] 문제가 있었습니다 (종료 코드 {code}). 위의 빨간 줄을 보세요.', False)
+            if self.log_file:
+                self._add(f'(이 작업 기록은 파일로도 저장했습니다: {self.log_file})', False)
 
     def stop(self):
         with self.lock:
@@ -411,7 +449,67 @@ def make_pg_config():
     return 'config.json 을 만들었습니다.'
 
 
+# ================================================================ 브라우저 열기
+def browser_candidates():
+    """윈도우에 깔린 크롬·엣지 실행 파일 (있는 것만, 크롬 먼저)."""
+    env = os.environ
+    roots = [env.get('PROGRAMFILES'), env.get('PROGRAMFILES(X86)'), env.get('LOCALAPPDATA')]
+    rel = [r'Google\Chrome\Application\chrome.exe', r'Microsoft\Edge\Application\msedge.exe']
+    found = []
+    for r in rel:
+        for root in roots:
+            if root and (Path(root) / r).is_file():
+                found.append(Path(root) / r)
+                break
+    return found
+
+
+def open_browser(url, choice='auto'):
+    """진짜 브라우저(크롬 → 엣지)로 엽니다.
+
+    webbrowser.open 은 컴퓨터 설정에 따라 Cursor 같은 다른 프로그램을 열 수 있고, 그 프로그램이
+    이 검은 창에 붙어서 같이 꺼지면 화면 서버도 끊길 수 있습니다. 그래서 브라우저를 이 창과
+    완전히 떼어 놓고(DETACHED) 직접 실행합니다.
+    """
+    if os.name == 'nt' and choice != 'default':
+        cands = browser_candidates()
+        if choice in ('chrome', 'edge'):
+            cands = [c for c in cands if (choice == 'chrome') == (c.name == 'chrome.exe')]
+        for exe in cands:
+            try:
+                flags = (getattr(subprocess, 'DETACHED_PROCESS', 0x8)
+                         | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x200))
+                subprocess.Popen([str(exe), '--new-window', url], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=flags, close_fds=True)
+                server_log(f'브라우저 열기: {exe}')
+                return str(exe)
+            except OSError as e:
+                server_log(f'브라우저 열기 실패: {exe} {e!r}')
+    if os.name == 'nt':
+        try:
+            os.startfile(url)  # noqa: S606
+            server_log('브라우저 열기: 윈도우 기본 프로그램')
+            return 'default'
+        except OSError as e:
+            server_log(f'기본 프로그램 열기 실패: {e!r}')
+            return None
+    webbrowser.open(url)
+    return 'default'
+
+
 # ================================================================ 웹 서버
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # 요청 하나에서 난 오류는 기록만 하고 서버는 계속 돕니다 (검은 창에 쓰지 않음)
+        import traceback
+        if isinstance(sys.exc_info()[1], (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            return
+        server_log('요청 처리 오류:\n' + traceback.format_exc())
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'AutoCutGUI'
 
@@ -427,6 +525,12 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body, ensure_ascii=False).encode('utf-8')
         elif isinstance(body, str):
             body = body.encode('utf-8')
+        try:
+            self._write(code, body, ctype, extra)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass    # 브라우저가 먼저 끊은 것 (탭 닫기·새로고침). 문제 아님
+
+    def _write(self, code, body, ctype, extra):
         self.send_response(code)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -483,6 +587,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == '/api/open':
                 if form.get('what') == 'pg_config':
                     target = PG / 'config.json'
+                elif form.get('what') == 'logs':
+                    LOG_DIR.mkdir(parents=True, exist_ok=True)
+                    target = LOG_DIR
                 elif form.get('what') == 'results_folder':
                     target = one_test_root()
                 else:
@@ -502,6 +609,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='AUTO_CUT 버튼 화면')
     ap.add_argument('--port', type=int, default=8765)
     ap.add_argument('--no-browser', action='store_true')
+    ap.add_argument('--browser', choices=['auto', 'chrome', 'edge', 'default'], default='auto',
+                    help='auto = 크롬, 없으면 엣지, 없으면 윈도우 기본')
     a = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -511,7 +620,7 @@ def main(argv=None):
     server = None
     for port in [a.port] + list(range(a.port + 1, a.port + 20)):
         try:
-            server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+            server = Server(('127.0.0.1', port), Handler)
             break
         except OSError:
             continue
@@ -524,13 +633,22 @@ def main(argv=None):
     print(f' 브라우저가 안 열리면 이 주소를 브라우저에 붙여 넣으세요: {url}')
     print(' 다 쓰면 이 검은 창을 닫으면 됩니다.')
     print('=' * 60, flush=True)
+    print(f' 작업 기록: {LOG_DIR}', flush=True)
+    server_log(f'화면 켜짐 {url} (python {sys.version.split()[0]})')
+    threading.excepthook = lambda h: server_log(f'스레드 오류 {h.thread}: {h.exc_value!r}')
     if not a.no_browser:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.8, lambda: open_browser(url, a.browser)).start()
+    reason = '정상 종료'
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        reason = 'Ctrl+C 또는 창 닫기 신호'
+    except BaseException as e:
+        reason = f'오류: {e!r}'
+        raise
     finally:
+        server_log(f'화면 꺼짐 ({reason})')
+        print(f'\n[알림] 화면 서버가 꺼졌습니다 ({reason}). start_gui.bat 을 다시 더블클릭하면 됩니다.', flush=True)
         JOB.stop()
         server.server_close()
     return 0

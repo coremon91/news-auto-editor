@@ -119,6 +119,8 @@
     <div class="status"><span class="dot" id="dot"></span><span id="jobtitle">아직 아무 작업도 안 했습니다.</span>
       <button class="stop" id="stopbtn" style="margin:0 0 0 auto" onclick="stopJob()" disabled>멈추기</button></div>
     <div id="log"></div>
+    <button onclick="openOnPC({what:'logs'})">작업 기록 폴더 열기</button>
+    <span class="hint">문제가 생기면 이 폴더의 가장 최근 파일을 보내 주세요.</span>
   </section>
 
   <!-- 결과 -->
@@ -137,7 +139,7 @@
 const TOKEN = "__TOKEN__";
 const $ = id => document.getElementById(id);
 const v = id => $(id).value.trim();
-let since = 0, seq = -1, wasRunning = false;
+let since = 0, seq = -1, wasRunning = false, lost = false;
 
 async function post(path, body) {
   const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json','X-Token':TOKEN}, body: JSON.stringify(body||{})});
@@ -196,7 +198,13 @@ function lineHtml(t) {
 let logLines = [];
 async function poll() {
   let j;
-  try { j = await (await fetch('/api/job?since=' + since)).json(); } catch (e) { $('jobtitle').textContent = '화면 프로그램이 꺼졌습니다. start_gui.bat 을 다시 켜 주세요.'; return; }
+  try { j = await (await fetch('/api/job?since=' + since)).json(); }
+  catch (e) {
+    lost = true; $('dot').className = 'dot fail';
+    $('jobtitle').innerHTML = '<span class="bad">화면 서버와 연결이 끊겼습니다. 검은 창이 닫혔으면 start_gui.bat 을 다시 더블클릭하세요. 다시 켜지면 이 페이지가 저절로 다시 붙습니다.</span>';
+    return;
+  }
+  if (lost) { location.reload(); return; }   // 서버가 다시 켜짐 → 새 표(토큰)를 받으려고 새로고침
   if (j.seq !== seq) { seq = j.seq; logLines = []; since = 0; if (j.from !== 0) { return poll(); } }
   logLines.length = j.from; logLines.push(...j.lines); since = j.total;
   const box = $('log'); const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
