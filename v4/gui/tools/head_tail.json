@@ -1,0 +1,11 @@
+{
+  "title": "② 머리·꼬리 규칙 재기",
+  "description": "받아 둔 클립마다 앞 무음 길이와 끝나는 모양(기자 끝인사 등)을 재서 규칙을 만듭니다. 규칙이 생기면 '방송 한 편 자르기'가 자동으로 그 규칙대로 앞뒤를 다듬습니다. 결과는 오른쪽 '결과 보기'의 [규칙 표 보기]로 봅니다.",
+  "button": "규칙 재기 시작",
+  "script": "playlist_gold/clip_rules.py",
+  "args": ["all"],
+  "fields": [
+    {"name": "limit", "label": "최근 클립 몇 개만 잴까요? (비우면 받은 것 전부)", "type": "text", "flag": "--limit", "placeholder": "예: 100"},
+    {"name": "force", "label": "이미 잰 클립도 처음부터 다시 재기", "type": "checkbox", "flag": "--force"}
+  ]
+}
