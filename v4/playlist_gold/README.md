@@ -150,10 +150,11 @@ python cut_one_broadcast.py --profile nemotron   # 다른 LLM 프로필
   "KBC 000입니다", 앵커 연결 말, 끝인사)를 받아 `new_item` / `same_item` / `closing`을 고르고 기사 제목과
   검색용 핵심어를 붙입니다. 컷 시각 자체는 화면 전환 프레임을 그대로 씁니다. 답이 깨지면 얼굴 규칙대로 둡니다.
 - 자막: 유튜브 한국어 자막(.vtt)을 먼저 쓰고, 없으면 `faster-whisper`가 설치돼 있을 때 그것으로 만듭니다.
-- 앵커 얼굴은 이 방송 안에서 가장 많이 나온 두 얼굴입니다(둘째 얼굴이 첫째의 20% 미만이면 앵커 1명으로 봄).
+- 앵커 얼굴은 이 방송 안에서 가장 많이 나온 얼굴 **한 명**입니다. 방송 하나에는 앵커가 한 명만 나오고,
+  여자/남자 앵커는 방송마다 번갈아 나옵니다(`faces.anchors_per_broadcast`, 기본 1). 그래서 기자·손님 얼굴은 앵커가 되지 않습니다.
   얼굴 모델 파일이 없으면 OpenCV Zoo에서 자동으로 받습니다.
 - 결과 `<data_root>\one_test\<방송ID>\`: `report.md`(기사별 시작·끝 차이 표, "얼굴 규칙만"과 "얼굴 + LLM" 요약),
-  `report.csv`, `items.json`(최종 기사, 제목, 핵심어), `llm_qwen\`(후보별 질문 답), `anchor_A.jpg`/`anchor_B.jpg`,
+  `report.csv`, `items.json`(최종 기사, 제목, 핵심어), `llm_qwen\`(후보별 질문 답), `anchor_A.jpg`(이 방송의 앵커),
   `matches.json`, `mp4\`.
 - 차이 = 우리 컷 − 클립(초). 시작은 앵커 소개까지 같은 클립만 비교하고, 다른 앵커 버전 클립은 본문 위치만 봅니다.
 - 이미 끝난 단계는 건너뜁니다. 단계를 다시 하려면 결과 폴더의 해당 파일(`transcript.json`, `segments_faces.json`,
