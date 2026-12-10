@@ -153,3 +153,64 @@ def test_pick_anchor_clusters_skips_small_second_face():
     assert co.pick_anchor_clusters(labels)[0] == [0, 1]
     labels = np.array([0] * 300 + [2] * 30)
     assert co.pick_anchor_clusters(labels)[0] == [0]
+
+
+# ---------------------------------------------------------------- clip_rules.py
+import clip_rules as cr  # noqa: E402
+
+FFMPEG_LOG = """[silencedetect @ 0x1] silence_start: 0
+[blackdetect @ 0x2] black_start:0 black_end:0.5005 black_duration:0.5005
+[silencedetect @ 0x1] silence_end: 0.700023 | silence_duration: 0.700023
+[silencedetect @ 0x1] silence_start: 30.2
+[silencedetect @ 0x1] silence_start: 61.1
+"""
+
+
+def test_parse_intervals_and_measure():
+    sil, black = cr.parse_intervals(FFMPEG_LOG, 62.0)
+    assert sil == [(0.0, 0.700023), (61.1, 62.0)]  # last one stays open to the end
+    assert black == [(0.0, 0.5005)]
+    cues = [{'start_sec': 55.0, 'end_sec': 60.5, 'text': '광주 KBC 홍길동입니다'}]
+    m = cr.measure_from(FFMPEG_LOG, 0.0, 62.0, 0.0, cues, cr.DEFAULTS)
+    assert m['head_silence_sec'] == 0.7 and m['tail_silence_sec'] == 0.9
+    assert m['head_black_sec'] == 0.5 and m['tail_black_sec'] == 0.0
+    assert m['ending'] == 'signoff' and m['signoff_to_end_sec'] == 1.5
+    m = cr.measure_from('', 0.0, 10.0, 0.2, [], cr.DEFAULTS)  # audio starts 0.2 s late
+    assert m['head_silence_sec'] == 0.2 and m['ending'] == 'anchor_or_other'
+
+
+def test_build_rules_needs_enough_clips():
+    rows = [
+        {'status': 'ok', 'head_silence_sec': h, 'tail_silence_sec': t, 'head_black_sec': 0,
+         'tail_black_sec': 0, 'ending': e, 'signoff_to_end_sec': 1.0 if e == 'signoff' else None}
+        for h, t, e in [(0.3, 1.0, 'signoff'), (0.4, 1.2, 'signoff'), (0.5, 0.8, 'x'),
+                        (0.4, 1.1, 'signoff'), (0.2, 0.9, 'x'), (0.4, 1.0, 'signoff')]
+    ] + [{'status': 'error'}]
+    out = cr.build_rules(rows, min_samples=5)
+    assert out['clips_measured'] == 6 and out['enough_data']
+    assert out['rules']['head_silence_sec'] == 0.4
+    assert out['rules']['tail_silence_other_sec'] == 1.0  # only 2 "other" clips -> all clips
+    assert out['rules']['signoff_to_end_sec'] is None  # 4 < 5
+    assert not cr.build_rules(rows[:3], min_samples=5)['enough_data']
+    assert '앞 무음' in cr.render_md(out, cr.DEFAULTS)
+
+
+def test_adjust_cut_uses_speech_edges():
+    silences = [(9.0, 10.6), (69.0, 71.0)]
+    speech = cr.speech_from_silences(silences, 9.0, 71.0)
+    assert speech == [(10.6, 69.0)]
+    rules = {'head_silence_sec': 0.4, 'tail_silence_other_sec': 1.0}
+    start, end = cr.adjust_cut(10.0, 70.5, speech, rules)
+    assert abs(start - 10.2) < 0.02 and abs(end - 70.0) < 0.02
+    # no speech nearby -> unchanged
+    assert cr.adjust_cut(10.0, 70.5, [], rules) == (10.0, 70.5)
+    assert cr.adjust_cut(10.0, 70.5, speech, {}) == (10.0, 70.5)
+
+
+def test_adjust_cut_keeps_cut_while_talking_and_ignores_word_gaps():
+    silences = [(9.0, 10.6), (30.0, 30.08), (69.0, 71.0)]
+    speech = cr.speech_from_silences(silences, 9.0, 71.0)
+    assert speech == [(10.6, 69.0)]  # 0.08 s word gap is not a pause
+    rules = {'head_silence_sec': 0.4, 'tail_silence_other_sec': 1.0}
+    # anchor already talking across the cut at 20 s and 50 s: keep both cuts
+    assert cr.adjust_cut(20.0, 50.0, speech, rules) == (20.0, 50.0)
