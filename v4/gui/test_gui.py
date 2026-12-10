@@ -12,7 +12,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -118,6 +118,21 @@ class RealToolFilesTests(unittest.TestCase):
         self.assertEqual(cmd[3:], ['download', '--roles', 'clip', '--limit', '100'])
 
 
+class BrowserTests(unittest.TestCase):
+    def test_opens_chrome_detached_not_default_handler(self):
+        chrome, edge = Path('C:/PF/chrome.exe'), Path('C:/PF/msedge.exe')
+        with mock.patch.object(app.os, 'name', 'nt'), \
+                mock.patch.object(app, 'browser_candidates', lambda: [chrome, edge]), \
+                mock.patch.object(app.subprocess, 'Popen') as popen, \
+                mock.patch.object(app, 'webbrowser') as wb, mock.patch.object(app, 'server_log'):
+            self.assertEqual(app.open_browser('http://127.0.0.1:1/'), str(chrome))
+            self.assertEqual(app.open_browser('http://127.0.0.1:1/', 'edge'), str(edge))
+        self.assertFalse(wb.open.called)
+        args, kw = popen.call_args
+        self.assertEqual(args[0], [str(edge), '--new-window', 'http://127.0.0.1:1/'])
+        self.assertTrue(kw['creationflags'] & 0x8)     # DETACHED_PROCESS: 검은 창과 떨어짐
+
+
 class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -133,10 +148,11 @@ class ServerTests(unittest.TestCase):
             'fields': [{'name': 'n', 'type': 'text', 'flag': '--n'}]}), encoding='utf-8')
         (tools / 'head_tail.json').write_text(json.dumps({'title': 'ht', 'script': 'missing.py'}), encoding='utf-8')
         cls.patches = [mock.patch.object(app, 'TOOLS_DIR', tools), mock.patch.object(app, 'V4', Path(cls.tmp.name)),
+                       mock.patch.object(app, 'LOG_DIR', Path(cls.tmp.name) / 'logs'),
                        mock.patch.object(app, 'env_path', lambda: Path(cls.tmp.name) / '.env')]
         for p in cls.patches:
             p.start()
-        cls.srv = ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        cls.srv = app.Server(('127.0.0.1', 0), app.Handler)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         cls.base = f'http://127.0.0.1:{cls.srv.server_address[1]}'
 
@@ -185,6 +201,17 @@ class ServerTests(unittest.TestCase):
         self.assertIn('[성공] a --n 7', text)
         self.assertNotIn('0%', text)      # \r 진행표시는 덮어써짐
         self.assertIn('잘 끝났습니다', text)
+        logs = Path(self.tmp.name) / 'logs'
+        job_logs = [f for f in logs.glob('*.log') if f.name != 'gui_server.log']
+        self.assertTrue(job_logs)
+        saved = max(job_logs).read_text(encoding='utf-8')
+        self.assertIn('[성공] a --n 7', saved)
+        self.assertIn('작업 끝', (logs / 'gui_server.log').read_text(encoding='utf-8'))
+
+    def test_browser_hangup_is_quiet(self):
+        h = app.Handler.__new__(app.Handler)
+        with mock.patch.object(app.Handler, '_write', side_effect=ConnectionAbortedError(10053, 'aborted')):
+            h._send(200, {'ok': True})      # 예외가 밖으로 나오지 않아야 함
 
     def test_unknown_action(self):
         self.assertFalse(self.req('/api/run/rm', {})['ok'])
