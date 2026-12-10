@@ -6,9 +6,12 @@ server address, e.g. http://192.168.0.50:8080. Standard library only (Python 3.8
 
 Settings, strongest first:
   1. command-line options (--base-url, --model, --timeout, --profile)
-  2. environment variables LLM_BASE_URL, LLM_MODEL, LLM_TIMEOUT, LLM_API_KEY, LLM_PROFILE
-  3. llm_config.json next to this file (copy llm_config.example.json)
-  4. built-in defaults (http://127.0.0.1:8080)
+  2. environment variables already set in the shell
+  3. the .env file next to this file (copy .env.example; git-ignored, never committed)
+       LLM_HOST, LLM_PORT, LLM_API_KEY  (or LLM_BASE_URL), LLM_MODEL, LLM_TIMEOUT, LLM_PROFILE
+       per-profile overrides: LLM_<PROFILE>_HOST / _PORT / _API_KEY / _MODEL, e.g. LLM_NEMOTRON_PORT=8081
+  4. llm_config.json next to this file (optional, no secrets); falls back to llm_config.example.json
+  5. built-in defaults (http://127.0.0.1:8080)
 
 A config file can hold several "profiles" (e.g. qwen, nemotron) so the same
 pipeline can be pointed at different models for a fair comparison.
@@ -23,6 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CONFIG = HERE / 'llm_config.json'
+DEFAULT_ENV_FILE = HERE / '.env'
 DEFAULTS = {
     'base_url': 'http://127.0.0.1:8080',
     'model': '',            # llama-server serves one model; empty = whatever it loaded
@@ -38,33 +42,79 @@ class LLMError(RuntimeError):
     """Raised with a plain-language Korean hint for the owner."""
 
 
-def load_settings(config_path=None, profile=None, overrides=None, environ=None):
-    env = os.environ if environ is None else environ
+def read_env_file(path):
+    """Minimal .env reader: KEY=VALUE lines, # comments, optional quotes. No variable expansion."""
+    values = {}
+    p = Path(path)
+    if not p.exists():
+        return values
+    for line in p.read_text(encoding='utf-8-sig').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, val = line.split('=', 1)
+        key = key.strip()
+        if key.startswith('export '):
+            key = key[7:].strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in '"\'':
+            val = val[1:-1]
+        elif ' #' in val:
+            val = val.split(' #', 1)[0].rstrip()
+        values[key] = val
+    return values
+
+
+def _apply_env(settings, env, prefix):
+    host, port = env.get(prefix + 'HOST'), env.get(prefix + 'PORT')
+    if env.get(prefix + 'BASE_URL'):
+        settings['base_url'] = env[prefix + 'BASE_URL']
+    if host or port:
+        cur = normalize_base_url(settings['base_url'])
+        m = re.match(r'^(https?)://([^:/]+)(?::(\d+))?', cur)
+        scheme, chost, cport = m.groups() if m else ('http', '127.0.0.1', '8080')
+        settings['base_url'] = f"{scheme}://{host or chost}:{port or cport or '8080'}"
+    for key, var in (('model', 'MODEL'), ('timeout_sec', 'TIMEOUT'), ('api_key', 'API_KEY')):
+        if env.get(prefix + var):
+            settings[key] = env[prefix + var]
+
+
+def load_settings(config_path=None, profile=None, overrides=None, environ=None, env_file=None):
+    shell = dict(os.environ if environ is None else environ)
+    env = read_env_file(env_file or DEFAULT_ENV_FILE)
+    env.update({k: v for k, v in shell.items() if v})   # shell wins over .env
     settings = dict(DEFAULTS)
     path = Path(config_path) if config_path else DEFAULT_CONFIG
+    if not config_path and not path.exists():
+        path = HERE / 'llm_config.example.json'   # no secrets inside; gives the qwen/nemotron profiles
+    name = profile or env.get('LLM_PROFILE')
     if path.exists():
         cfg = json.loads(path.read_text(encoding='utf-8-sig'))
         profiles = cfg.get('profiles', {})
-        name = profile or env.get('LLM_PROFILE') or cfg.get('default_profile')
-        base = {k: v for k, v in cfg.items() if k not in ('profiles', 'default_profile')}
-        settings.update(base)
+        name = name or cfg.get('default_profile')
+        settings.update({k: v for k, v in cfg.items() if k not in ('profiles', 'default_profile')})
         if name:
             if name not in profiles:
                 raise LLMError(f"설정 파일에 '{name}' 프로필이 없습니다. 있는 프로필: {', '.join(profiles) or '없음'}")
             settings.update(profiles[name])
-            settings['profile'] = name
     elif config_path:
         raise LLMError(f'설정 파일을 찾을 수 없습니다: {path}')
-    for key, var in (('base_url', 'LLM_BASE_URL'), ('model', 'LLM_MODEL'),
-                     ('timeout_sec', 'LLM_TIMEOUT'), ('api_key', 'LLM_API_KEY')):
-        if env.get(var):
-            settings[key] = env[var]
+    if name:
+        settings['profile'] = name
+    _apply_env(settings, env, 'LLM_')
+    if name:
+        _apply_env(settings, env, 'LLM_' + re.sub(r'[^A-Za-z0-9]', '_', name).upper() + '_')
     for key, val in (overrides or {}).items():
         if val is not None:
             settings[key] = val
     settings['base_url'] = normalize_base_url(settings['base_url'])
     settings['timeout_sec'] = float(settings['timeout_sec'])
     return settings
+
+
+def masked_key(key):
+    """Never print the key itself."""
+    return '설정됨' if key else '(없음)'
 
 
 def normalize_base_url(url):
@@ -121,6 +171,9 @@ class RemoteLLM:
                 return r.status, json.loads(r.read().decode('utf-8') or 'null')
         except urllib.error.HTTPError as e:
             detail = e.read().decode('utf-8', 'replace')[:500]
+            if e.code == 401:
+                raise LLMError('서버가 KEY(비밀번호)를 거절했습니다 (HTTP 401). '
+                               '.env 의 LLM_API_KEY 가 서버를 켤 때 쓴 --api-key 값과 똑같은지 확인하세요.') from e
             raise LLMError(f'서버가 오류를 돌려줬습니다 (HTTP {e.code}) {url}\n{detail}') from e
         except (urllib.error.URLError, OSError) as e:
             raise LLMError(

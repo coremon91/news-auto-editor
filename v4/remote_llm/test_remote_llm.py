@@ -26,6 +26,7 @@ SEG = {'article_start_sec': 0, 'article_end_sec': 50, 'anchor_intro_end_sec': No
 
 class Fake(BaseHTTPRequestHandler):
     requests = []
+    required_key = None
     answer = json.dumps({'segments': [SEG]}, ensure_ascii=False)
 
     def log_message(self, *a):
@@ -39,10 +40,22 @@ class Fake(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _denied(self):
+        if Fake.required_key and self.headers.get('Authorization') != 'Bearer ' + Fake.required_key:
+            self.send_response(401)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return True
+        return False
+
     def do_GET(self):
+        if self.path != '/health' and self._denied():
+            return
         self._send({'status': 'ok'} if self.path == '/health' else {'data': [{'id': 'fake-qwen'}]})
 
     def do_POST(self):
+        if self._denied():
+            return
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         Fake.requests.append(body)
         text = body['messages'][-1]['content']
@@ -65,6 +78,7 @@ class RemoteTests(unittest.TestCase):
 
     def setUp(self):
         Fake.requests.clear()
+        Fake.required_key = None
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
 
@@ -72,7 +86,7 @@ class RemoteTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def settings(self, **kw):
-        return load_settings(None, None, {'base_url': self.url, **kw}, environ={})
+        return load_settings(None, None, {'base_url': self.url, **kw}, environ={}, env_file=self.dir / 'no.env')
 
     def test_normalize(self):
         self.assertEqual(normalize_base_url('192.168.0.5:8080/v1/'), 'http://192.168.0.5:8080')
@@ -81,14 +95,48 @@ class RemoteTests(unittest.TestCase):
         cfg = self.dir / 'c.json'
         cfg.write_text(json.dumps({'base_url': 'http://a:1', 'default_profile': 'qwen',
                                    'profiles': {'qwen': {'model': 'q'}, 'nemotron': {'base_url': 'b:2', 'model': 'n'}}}))
-        s = load_settings(cfg, None, environ={})
+        no = self.dir / 'no.env'
+        s = load_settings(cfg, None, environ={}, env_file=no)
         self.assertEqual((s['base_url'], s['model'], s['profile']), ('http://a:1', 'q', 'qwen'))
-        s = load_settings(cfg, 'nemotron', environ={})
+        s = load_settings(cfg, 'nemotron', environ={}, env_file=no)
         self.assertEqual((s['base_url'], s['model']), ('http://b:2', 'n'))
-        s = load_settings(cfg, None, environ={'LLM_BASE_URL': 'c:3'})
+        s = load_settings(cfg, None, environ={'LLM_BASE_URL': 'c:3'}, env_file=no)
         self.assertEqual(s['base_url'], 'http://c:3')
         with self.assertRaises(LLMError):
-            load_settings(cfg, 'missing', environ={})
+            load_settings(cfg, 'missing', environ={}, env_file=no)
+
+    def test_env_file(self):
+        env = self.dir / '.env'
+        env.write_text('# comment\nLLM_HOST=10.0.0.7\nLLM_PORT=9090\nLLM_API_KEY="s3cret"\n'
+                       'LLM_NEMOTRON_PORT=9091  # other server\n', encoding='utf-8')
+        no = self.dir / 'none.json'
+        s = load_settings(no if no.exists() else None, None, environ={}, env_file=env)
+        self.assertEqual((s['base_url'], s['api_key']), ('http://10.0.0.7:9090', 's3cret'))
+        s = load_settings(None, 'nemotron', environ={}, env_file=env)
+        self.assertEqual(s['base_url'], 'http://10.0.0.7:9091')
+        s = load_settings(None, None, environ={'LLM_PORT': '7000'}, env_file=env)  # shell beats .env
+        self.assertEqual(s['base_url'], 'http://10.0.0.7:7000')
+
+    def test_api_key_sent_and_never_printed(self):
+        Fake.required_key = 'top-secret-key'
+        with self.assertRaises(LLMError) as cm:
+            RemoteLLM(self.settings()).chat('hi')
+        self.assertIn('401', str(cm.exception))
+        env = self.dir / '.env'
+        host, port = self.url.rsplit(':', 1)
+        env.write_text(f'LLM_HOST={host[7:]}\nLLM_PORT={port}\nLLM_API_KEY=top-secret-key\n', encoding='utf-8')
+        import llm_client
+        old = llm_client.DEFAULT_ENV_FILE
+        llm_client.DEFAULT_ENV_FILE = env
+        try:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = check_llm.main([])
+        finally:
+            llm_client.DEFAULT_ENV_FILE = old
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertNotIn('top-secret-key', out.getvalue())
+        self.assertIn('KEY: 설정됨', out.getvalue())
 
     def test_chat_strips_thinking(self):
         ans, _ = RemoteLLM(self.settings()).chat('hi')

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llm_client import LLMError, RemoteLLM, extract_json, load_settings  # noqa: E402
+from llm_client import LLMError, RemoteLLM, extract_json, load_settings, masked_key  # noqa: E402
 
 TEST_PROMPT = '다음 JSON 하나만 답하세요. 설명은 쓰지 마세요: {"ok": true, "answer": "1+1의 답(숫자)"}'
 
@@ -30,7 +30,7 @@ def main(argv=None):
         print('[실패] ' + str(e))
         return 2
     llm = RemoteLLM(s)
-    print(f'[1/3] 서버 주소: {s["base_url"]}  (프로필: {s.get("profile", "-")}, 모델: {s.get("model") or "서버 기본"})')
+    print(f'[1/3] 서버 주소: {s["base_url"]}  (프로필: {s.get("profile", "-")}, 모델: {s.get("model") or "서버 기본"}, KEY: {masked_key(s.get("api_key"))})')
     try:
         h = llm.health()
         print(f'      [성공] 서버가 응답했습니다: {h}')

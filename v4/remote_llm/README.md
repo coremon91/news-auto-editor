@@ -24,11 +24,12 @@
 LLM 컴퓨터에서 명령창을 열고 아래를 붙여넣습니다. (모델 파일 이름은 실제 이름으로 바꾸세요.)
 
 ```
-llama-server -m D:\models\qwen.gguf --host 0.0.0.0 --port 8080 -ngl 99 -c 32768
+llama-server -m D:\models\qwen.gguf --host 0.0.0.0 --port 8080 --api-key 내가정한비밀번호 -ngl 99 -c 32768
 ```
 
 - `--host 0.0.0.0` : **다른 컴퓨터도 접속 가능**하게 문을 엽니다. 이게 없으면 내 PC에서 못 들어옵니다.
 - `--port 8080` : 문 번호입니다.
+- `--api-key 내가정한비밀번호` : 문에 거는 **자물쇠**입니다. 이 비밀번호(KEY)를 아는 컴퓨터만 들어올 수 있어요. 길고 아무도 못 맞힐 글자로 정하고, 따로 적어 두세요.
 - 그림(영상 프레임)도 보내려면 모델의 그림용 파일을 함께 넣습니다: `--mmproj D:\models\mmproj.gguf`
 
 **성공하면 보이는 것:** 마지막에 `server is listening on http://0.0.0.0:8080` 같은 줄이 나옵니다. 이 창은 **닫지 마세요**.
@@ -69,6 +70,37 @@ cd remote_llm
 
 **성공하면 보이는 것:** 줄 앞에 `(.venv-test)` 가 붙습니다. 추가로 설치할 것은 **없습니다**.
 
+### B-0. 비밀 설정 파일(.env) 만들기 — 한 번만
+
+IP 주소, 포트 번호, KEY는 `.env` 라는 **비밀 메모장 파일**에 적습니다. 이 파일은 GitHub에 **절대 올라가지 않게** 막아 두었습니다 (`.gitignore`가 지켜 줍니다). 그래서 비밀번호가 밖으로 새지 않아요.
+
+```powershell
+copy .env.example .env
+notepad .env
+```
+
+메모장이 열리면 세 줄을 실제 값으로 바꾸고 저장(Ctrl+S)합니다.
+
+```
+LLM_HOST=192.168.0.50
+LLM_PORT=8080
+LLM_API_KEY=내가정한비밀번호
+```
+
+- `LLM_HOST` : A-3에서 적어 둔 LLM 컴퓨터 IP
+- `LLM_PORT` : 서버를 켤 때 쓴 `--port` 숫자
+- `LLM_API_KEY` : 서버를 켤 때 쓴 `--api-key` 비밀번호 (**똑같이** 적어야 함)
+
+**잘 숨겨졌는지 확인:**
+
+```powershell
+git status
+```
+
+**성공하면 보이는 것:** 목록에 `.env`가 **안 보이면** 성공입니다. (`.env.example`은 보여도 괜찮아요. 그건 빈칸 예시라서 비밀이 없어요.)
+
+> 주의: `.env.example`에는 진짜 비밀번호를 쓰지 마세요. 진짜 값은 `.env`에만 씁니다.
+
 ### B-1. 길이 뚫렸는지 확인
 
 ```powershell
@@ -81,12 +113,14 @@ Test-NetConnection 192.168.0.50 -Port 8080
 ### B-2. LLM이 대답하는지 확인
 
 ```powershell
-python check_llm.py --base-url http://192.168.0.50:8080
+python check_llm.py
 ```
+
+(`.env`에 적은 주소와 KEY를 알아서 읽습니다.)
 
 **성공하면 보이는 것:**
 ```
-[1/3] 서버 주소: http://192.168.0.50:8080 ...
+[1/3] 서버 주소: http://192.168.0.50:8080  (... KEY: 설정됨)
       [성공] 서버가 응답했습니다: {'status': 'ok'}
 [2/3] 서버에 올라간 모델: qwen.gguf
 [3/3] 시험 질문 답변: {"ok": true, "answer": "2"}
@@ -96,15 +130,15 @@ python check_llm.py --base-url http://192.168.0.50:8080
 
 그림 입력도 되는지 보려면 (서버를 `--mmproj`로 켠 경우만): 끝에 `--image 아무사진.jpg` 를 붙입니다.
 
-### B-3. 주소를 매번 안 치도록 저장 (선택)
+### B-3. Qwen 말고 Nemotron 서버도 쓸 때 (선택)
 
-```powershell
-copy llm_config.example.json llm_config.json
-notepad llm_config.json
+Nemotron 서버를 `--port 8081`로 따로 켰다면, `.env`에 한 줄을 더 적습니다.
+
+```
+LLM_NEMOTRON_PORT=8081
 ```
 
-메모장에서 `192.168.0.50`을 실제 IP로 바꾸고 저장합니다. 이제부터는 `--base-url` 없이 `python check_llm.py` 만 쳐도 됩니다.
-Qwen 대신 Nemotron을 쓰려면 `--profile nemotron` 을 붙이면 됩니다.
+그리고 명령 끝에 `--profile nemotron` 을 붙이면 그 서버로 갑니다. 모델별 세부 설정(생각 과정 끄기 등)이 필요하면 `llm_config.example.json`을 `llm_config.json`으로 복사해서 씁니다. 이 파일에는 **비밀을 적지 않습니다**.
 
 ### B-4. 1개 구간만 시험으로 컷편집 판단 받기
 
@@ -136,6 +170,7 @@ python infer_remote.py --asset l8kl_k2YpoY --methods B
 
 | 화면에 나온 말 | 뜻과 해결 |
 |---|---|
+| `KEY(비밀번호)를 거절했습니다` (HTTP 401) | `.env`의 `LLM_API_KEY`와 서버의 `--api-key` 값이 다름. 띄어쓰기·대소문자까지 똑같이 |
 | `서버에 연결하지 못했습니다` | B-1부터 다시. 서버 창이 켜져 있는지, IP가 바뀌지 않았는지 확인 |
 | `HTTP 400` + `image` 관련 글 | 서버가 그림을 못 받음 → `--methods B`로 하거나 서버를 `--mmproj`로 다시 켜기 |
 | `HTTP 400` + `context` 관련 글 | 질문이 너무 김 → 서버를 `-c 32768`처럼 더 크게 켜거나 `--max-images 10`으로 줄이기 |
@@ -152,5 +187,7 @@ python infer_remote.py --asset l8kl_k2YpoY --methods B
 
 ## 보안 메모
 
+- `.env`는 내 PC에만 있고 GitHub에 올라가지 않습니다. 다른 사람에게 파일째 보내지 마세요.
+- 프로그램은 화면이나 결과 파일에 KEY를 **적지 않습니다** (`KEY: 설정됨`이라고만 보여 줍니다).
 - 같은 사무실/집 네트워크 안에서만 쓰세요. 인터넷 공유기 밖으로 8080 포트를 열지 마세요.
-- 비밀번호를 걸고 싶으면 서버에 `--api-key 아무비밀번호`를 붙이고, 내 PC에서는 `$env:LLM_API_KEY="아무비밀번호"` 를 먼저 칩니다.
+- KEY가 새 나간 것 같으면: 서버를 새 `--api-key`로 다시 켜고, `.env`도 같은 값으로 바꾸면 끝입니다.
