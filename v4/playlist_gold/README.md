@@ -21,6 +21,7 @@
 | `segment_broadcast.py` | **① 자르기**: 앵커 화면이 다시 나오는 곳 = 새 기사 시작. 정확한 화면 전환 프레임으로 맞춤 |
 | `match_clips.py` | **② 확인**: 클립 음성을 같은 날짜(±1일) 모든 전체본에서 찾고, 이어서 `verify_cuts.py` 실행 |
 | `verify_cuts.py` | ①의 자른 결과를 클립 위치와 비교해 확정·수정·검수 표시, `labels/` 저장 |
+| `clip_rules.py` | 유튜브 클립의 앞 무음·끝 무음·끝맺음을 재서 앞뒤 자르기 규칙 만들기 |
 | `cut_one_broadcast.py` | 방송 1편을 처음부터 끝까지: 자르기 + 원격 LLM 판단 + 클립과 시작·끝 차이 표 |
 | `validate_against_human.py` | 2026-10-28 사람 검수본(15개 기사)과 ①, ② 결과를 각각 비교 |
 | `config.example.json` | 재생목록, 경로, 임계값 설정 예시 |
@@ -110,6 +111,26 @@ python validate_against_human.py
 맞았습니다. 첫 기사는 방송 인사(약 4.2초)가 들어가 어긋났고, 11번 기사(광융합엑스포)는 중간에 앵커가 다시
 나온 917초에서 한 번 더 잘렸습니다. 두 곳 모두 검수 표시가 붙고, 해당 클립이 있으면 ②에서 고쳐집니다.
 (실제 PC에서는 SFace 군집으로 앵커를 찾으므로 결과가 다를 수 있습니다.)
+
+## 클립에서 앞뒤 자르는 규칙 배우기 (`clip_rules.py`)
+
+유튜브 클립은 **정답이 아니라 편집 습관의 예시**입니다. 최종 프로그램은 자른 클립을 바로 올리므로
+그때는 비교할 클립이 없습니다. 그래서 클립들에서 "앞에 무음이 몇 초 있는지, 끝은 어떻게 끝나는지"를
+재서 규칙으로 만들고, 자동 컷은 그 규칙만으로 앞뒤를 다듬습니다.
+
+```powershell
+python collect_playlists.py download --roles clip --limit 100   # 클립 100개쯤 받기 (이미 받은 것은 건너뜀)
+python clip_rules.py all                                         # 재기 + 규칙 만들기
+```
+
+- 클립마다(FFmpeg `silencedetect` + `blackdetect`): 앞 무음, 끝 무음, 앞·끝 검은 화면, 끝 20초 안에 기자 끝인사
+  ("KBC 000입니다") 자막이 있는지와 그 뒤 몇 초에 끝나는지.
+- 규칙 = 클립들의 가운데 값. 클립이 5개보다 적으면 규칙을 만들지 않습니다.
+- 결과: `<data_root>\rules\clip_rules.md`(쉬운 표), `clip_rules.json`(프로그램용), `clip_measurements.json`(클립별 값).
+- `cut_one_broadcast.py`는 `clip_rules.json`이 있으면 기사마다 **첫 소리 − 앞 무음**에서 시작하고
+  **마지막 소리 + 끝 무음**에서 끝냅니다. 컷 위치에서 말이 끊기지 않고 이어지면 그쪽은 그대로 둡니다
+  (0.15초보다 짧은 틈은 말 사이 숨으로 봄). 끄려면 `--no-rules`.
+- 무음 기준은 config.json에 `"clip_rules": {"silence_db": -45}`처럼 바꿀 수 있습니다.
 
 ## 한 방송 끝까지 시험 (`cut_one_broadcast.py`)
 

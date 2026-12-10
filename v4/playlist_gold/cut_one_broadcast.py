@@ -16,7 +16,8 @@ r"""한 방송 끝까지 시험: 8뉴스 전체 방송 1편을 기사별로 자�
   5. 자막(STT)       유튜브 한국어 자막, 없으면 faster-whisper (설치돼 있을 때)
   6. LLM 판단        후보마다 앞뒤 자막 + 신호(앵커, 기자 클로징 "KBC 000입니다", 앵커 연결 말)를
                      원격 llama.cpp 서버(remote_llm/.env)로 보내 "새 기사 / 같은 기사 / 끝인사" 판단
-  7. 클립과 비교     클립 음성을 방송에서 찾아(match_clips.py) 기사마다 시작·끝 차이(초)를 표로
+  +  앞뒤 규칙       clip_rules.py로 배운 규칙(앞 무음, 끝 무음)이 있으면 기사마다 앞뒤를 다듬음
+  7. 클립과 비교     (학습 때만) 클립 음성을 방송에서 찾아 기사마다 시작·끝 차이(초)를 표로
 
 결과: <data_root>/one_test/<방송ID>/report.md (사람이 읽는 표), report.csv, items.json, ...
 클립은 참고용입니다. 같은 기사가 여자/남자 앵커 버전으로 따로 있을 수 있어서, 앵커 소개가 이
@@ -446,6 +447,7 @@ def render_report(video, rows, summaries, orphans, info):
         f'- 방송: {video.get("url")} ({video.get("broadcast_date")}, {video.get("program")})',
         f'- 만든 시각: {pg.now()}',
         f'- 자막: {info.get("stt_source")} / LLM: {info.get("llm") or "사용 안 함"}',
+        f'- 앞뒤 규칙: {info.get("rules") or "사용 안 함 (clip_rules.py를 먼저 돌리면 씁니다)"}',
         '- 차이 = 우리 컷 − 클립 (초). 음수면 우리가 더 일찍 자름, 양수면 더 늦게 자름.',
         '- 시작 비교는 앵커 소개까지 같은 클립만 씁니다. 다른 앵커 버전 클립은 "본문이 기사 안에 있는지"만 봅니다.',
         '',
@@ -777,6 +779,40 @@ def step_mp4(config, video, items, out):
         subprocess.run(cmd, check=True)
 
 
+def apply_clip_rules(config, video, items, rules, out, cr):
+    """방송 전체의 무음 구간을 한 번 재고, 기사마다 앞뒤를 규칙대로 다듬습니다."""
+    path = out / 'silences.json'
+    params = dict(cr.DEFAULTS, **config.get('clip_rules', {}))
+    if path.exists() and pg.read_json(path).get('silence_db') == params['silence_db']:
+        silences = [tuple(x) for x in pg.read_json(path)['silences']]
+    else:
+        say('  방송 전체의 무음 구간을 찾습니다 (1~3분).')
+        v0, v1, _ = cr.probe(video['local_media'], config['tools']['ffprobe'])
+        err = cr.run_detect(video['local_media'], params, config['tools']['ffmpeg'], video=False)
+        silences, _ = cr.parse_intervals(err, v1)
+        silences = [(round(a - v0, 3), round(b - v0, 3)) for a, b in silences]
+        save(path, {'silence_db': params['silence_db'], 'silences': silences})
+    adjusted = []
+    for it in items:
+        speech = cr.speech_from_silences(silences, it['start_sec'] - 1.0, it['end_sec'] + 1.0)
+        start, end = cr.adjust_cut(it['start_sec'], it['end_sec'], speech, rules)
+        adjusted.append(
+            {
+                **it,
+                'cut_start_sec': it['start_sec'],
+                'cut_end_sec': it['end_sec'],
+                'start_sec': start,
+                'end_sec': end,
+                'rule_applied': True,
+            }
+        )
+        say(
+            f'  {it["item_no"]:2d}번: 시작 {fmt_err(start - it["start_sec"])}초, '
+            f'끝 {fmt_err(end - it["end_sec"])}초 옮김'
+        )
+    return adjusted
+
+
 def write_csv(path, rows):
     fields = [
         'item_no',
@@ -820,6 +856,7 @@ def main(argv=None):
     ap.add_argument('--profile', help='remote_llm 프로필 (qwen 또는 nemotron)')
     ap.add_argument('--timeout', type=float)
     ap.add_argument('--mp4', action='store_true', help='기사별 MP4도 만들기')
+    ap.add_argument('--no-rules', action='store_true', help='클립에서 배운 앞뒤 규칙을 쓰지 않기')
     args = ap.parse_args(argv)
 
     config = pg.load_config(args.config if Path(args.config).exists() else None)
@@ -888,6 +925,16 @@ def main(argv=None):
         else:
             decisions, llm_label = step_llm(segments, tr['segments'], out, args)
             items = apply_decisions(segments, decisions)
+    rule_doc = None
+    try:
+        import clip_rules as cr
+
+        rule_doc = cr.load_rules(config)
+    except ImportError:
+        cr = None
+    if rule_doc and not args.no_rules:
+        say('[+] 클립에서 배운 앞뒤 규칙 적용 (rules/clip_rules.json)')
+        items = apply_clip_rules(config, video, items, rule_doc['rules'], out, cr)
     save(
         out / 'items.json',
         {
@@ -909,9 +956,15 @@ def main(argv=None):
     rows, orphans = compare_with_clips(items, matches)
     face_rows, _ = compare_with_clips(face_items, matches)
     summaries = {'얼굴 규칙만': error_summary(face_rows)}
+    info_rules = bool(rule_doc and not args.no_rules)
     if items is not face_items:
-        summaries['얼굴 + LLM'] = error_summary(rows)
-    info = {'stt_source': tr['source'], 'llm': llm_label, 'clips_not_found': not_found}
+        summaries[('얼굴 + LLM' if llm_label else '얼굴') + (' + 앞뒤 규칙' if info_rules else '')] = error_summary(rows)
+    info = {
+        'stt_source': tr['source'],
+        'llm': llm_label,
+        'clips_not_found': not_found,
+        'rules': rule_doc['rules'] if rule_doc and not args.no_rules else None,
+    }
     (out / 'report.md').write_text(
         render_report(video, rows, summaries, orphans, info), encoding='utf-8'
     )
