@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>AUTO_CUT</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --line:#d9dde3; --ink:#1d232b; --sub:#5b6573; --blue:#1f6feb; --green:#1a7f37; --red:#cf222e; --amber:#9a6700; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Malgun Gothic","맑은 고딕",system-ui,sans-serif; background:var(--bg); color:var(--ink); font-size:16px; }
+  header { background:#24292f; color:#fff; padding:14px 24px; display:flex; align-items:center; gap:16px; }
+  header h1 { font-size:20px; margin:0; }
+  header .sub { color:#c9d1d9; font-size:14px; }
+  main { display:grid; grid-template-columns: minmax(380px, 520px) 1fr; gap:18px; padding:18px; align-items:start; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .card h2 { margin:0 0 4px; font-size:18px; }
+  .card .hint { color:var(--sub); font-size:14px; margin:0 0 12px; }
+  .num { display:inline-block; width:26px; height:26px; line-height:26px; text-align:center; border-radius:50%; background:var(--blue); color:#fff; font-size:14px; margin-right:6px; }
+  label { display:block; font-size:14px; color:var(--sub); margin:10px 0 4px; }
+  input[type=text], input[type=password], select { width:100%; padding:9px 10px; font-size:16px; border:1px solid var(--line); border-radius:6px; font-family:inherit; }
+  .row { display:flex; gap:10px; }
+  .row > * { flex:1; }
+  .check { display:flex; align-items:center; gap:8px; color:var(--ink); font-size:15px; margin:8px 0; }
+  .check input { width:18px; height:18px; }
+  button { font-family:inherit; font-size:16px; padding:10px 16px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; margin:10px 8px 0 0; }
+  button.main { background:var(--blue); color:#fff; border-color:var(--blue); font-weight:bold; }
+  button.stop { background:var(--red); color:#fff; border-color:var(--red); }
+  button:disabled { opacity:.5; cursor:default; }
+  .msg { margin-top:10px; font-size:15px; min-height:1em; white-space:pre-wrap; }
+  .ok { color:var(--green); } .bad { color:var(--red); } .warn { color:var(--amber); }
+  #log { background:#0d1117; color:#e6edf3; font-family: Consolas, "D2Coding", monospace; font-size:14px; padding:12px; border-radius:8px; height:420px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  #log .fail { color:#ff7b72; } #log .good { color:#7ee787; } #log .step { color:#79c0ff; font-weight:bold; }
+  .status { display:flex; align-items:center; gap:10px; margin-bottom:8px; font-size:15px; }
+  .dot { width:12px; height:12px; border-radius:50%; background:#8c959f; }
+  .dot.run { background:var(--amber); animation: blink 1s infinite; } .dot.done { background:var(--green); } .dot.fail { background:var(--red); }
+  @keyframes blink { 50% { opacity:.3; } }
+  .run-item { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:10px 0; }
+  .run-item b { font-family: Consolas, monospace; }
+  .faces img { height:120px; border:1px solid var(--line); border-radius:6px; margin:8px 8px 0 0; }
+  #report { overflow:auto; max-height:520px; font-size:14px; }
+  #report table { border-collapse:collapse; margin:8px 0; }
+  #report td, #report th { border:1px solid var(--line); padding:4px 8px; }
+  #report th { background:#f0f2f5; }
+  .placeholder { border:2px dashed var(--line); border-radius:8px; padding:12px; color:var(--sub); }
+  small.path { color:var(--sub); word-break:break-all; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AUTO_CUT</h1>
+  <span class="sub">버튼만 누르면 됩니다. 위에서부터 차례대로 하세요.</span>
+</header>
+<main>
+<div>
+  <!-- 1. LLM 서버 설정 -->
+  <section class="card" id="llm">
+    <h2><span class="num">1</span>LLM 서버 설정</h2>
+    <p class="hint">LLM이 켜진 컴퓨터의 주소를 적고 [저장]을 누르세요. 한 번만 하면 됩니다.</p>
+    <div class="row">
+      <div><label>IP 주소</label><input type="text" id="host" placeholder="예: 192.168.0.50"></div>
+      <div style="max-width:130px"><label>포트</label><input type="text" id="port" placeholder="8080"></div>
+    </div>
+    <label>KEY (비밀번호) <span id="keystate"></span></label>
+    <input type="password" id="api_key" autocomplete="new-password" placeholder="바꿀 때만 적으세요. 빈칸이면 그대로 둡니다.">
+    <label>모델</label>
+    <div class="row">
+      <select id="model"><option value="">서버 기본 모델</option></select>
+      <button style="flex:0 0 auto;margin-top:0" onclick="loadModels()">모델 목록 불러오기</button>
+    </div>
+    <button class="main" onclick="saveLLM()">저장</button>
+    <button onclick="runAction('check_llm')">연결 확인</button>
+    <div class="msg" id="llmmsg"></div>
+    <small class="path" id="envpath"></small>
+  </section>
+
+  <!-- 2. 방송 한 편 자르기 -->
+  <section class="card" id="cut">
+    <h2><span class="num">2</span>방송 한 편 자르기</h2>
+    <p class="hint">방송 하나를 내려받아 기사별로 자르고, 유튜브 클립과 비교한 표를 만듭니다. 오래 걸립니다(수십 분). 중간에 멈춰도 다시 누르면 이어서 합니다.</p>
+    <div id="pgwarn"></div>
+    <label>방송 영상 ID 또는 유튜브 주소 (비워 두면 자동으로 고릅니다)</label>
+    <input type="text" id="video" placeholder="예: l8kl_k2YpoY">
+    <div class="row">
+      <div><label>방송 종류 (자동으로 고를 때)</label>
+        <select id="program"><option value="8news">8뉴스 (저녁)</option><option value="morningwide">모닝와이드 (아침)</option></select></div>
+      <div><label>자막</label>
+        <select id="stt"><option value="auto">자동 (유튜브 자막 먼저)</option><option value="subtitle">유튜브 자막만</option><option value="whisper">음성 인식(whisper)</option></select></div>
+    </div>
+    <div class="check"><input type="checkbox" id="mp4" checked><span>기사별 MP4 파일도 만들기</span></div>
+    <div class="check"><input type="checkbox" id="no_llm"><span>LLM 없이 얼굴 규칙만 쓰기 (LLM 서버가 꺼져 있을 때)</span></div>
+    <button class="main" onclick="runAction('cut_one', cutForm())">자르기 시작</button>
+  </section>
+
+  <!-- 3. 재생목록 -->
+  <section class="card" id="pl">
+    <h2><span class="num">3</span>재생목록 (필요할 때만)</h2>
+    <p class="hint">2번이 알아서 그날 방송만 내려받으니 보통은 안 눌러도 됩니다. 영상 목록을 새로 만들거나 여러 편을 한꺼번에 받을 때 씁니다.</p>
+    <button onclick="runAction('playlist_list')">영상 목록 새로 만들기</button>
+    <div class="row" style="align-items:flex-end">
+      <div><label>재생목록마다 몇 개 받을까요? (비우면 전부)</label><input type="text" id="limit" placeholder="예: 3"></div>
+      <button style="flex:0 0 auto" onclick="runAction('playlist_download', {limit: v('limit')})">영상 내려받기</button>
+    </div>
+  </section>
+
+  <!-- 4. 추가 도구 (gui/tools/*.json 에서 자동으로 생김) -->
+  <section class="card" id="tools">
+    <h2><span class="num">4</span>추가 도구</h2>
+    <p class="hint">새 도구가 준비되면 여기에 버튼이 저절로 생깁니다.</p>
+    <div id="toolbox"></div>
+  </section>
+</div>
+
+<div>
+  <!-- 진행 상황 -->
+  <section class="card">
+    <h2>진행 상황</h2>
+    <div class="status"><span class="dot" id="dot"></span><span id="jobtitle">아직 아무 작업도 안 했습니다.</span>
+      <button class="stop" id="stopbtn" style="margin:0 0 0 auto" onclick="stopJob()" disabled>멈추기</button></div>
+    <div id="log"></div>
+  </section>
+
+  <!-- 결과 -->
+  <section class="card">
+    <h2>결과 보기</h2>
+    <p class="hint">자르기가 끝난 방송이 여기 나옵니다. [표 보기]를 누르면 아래에 표가 나옵니다.</p>
+    <button onclick="loadResults()">새로고침</button>
+    <button onclick="openOnPC({what:'results_folder'})">결과 폴더 열기</button>
+    <div id="results"></div>
+    <div id="report"></div>
+  </section>
+</div>
+</main>
+
+<script>
+const TOKEN = "__TOKEN__";
+const $ = id => document.getElementById(id);
+const v = id => $(id).value.trim();
+let since = 0, seq = -1, wasRunning = false;
+
+async function post(path, body) {
+  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json','X-Token':TOKEN}, body: JSON.stringify(body||{})});
+  return r.json();
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function say(id, text, cls) { $(id).className = 'msg ' + (cls||''); $(id).textContent = text; }
+
+// ---------- 1. LLM 설정
+function setModelOptions(names, current) {
+  const sel = $('model'); sel.innerHTML = '';
+  const add = (val, text) => { const o = document.createElement('option'); o.value = val; o.textContent = text; sel.appendChild(o); };
+  add('', '서버 기본 모델');
+  const all = [...new Set([...(names||[]), ...(current ? [current] : [])])];
+  all.forEach(n => add(n, n));
+  sel.value = current || '';
+}
+function showLLM(llm) {
+  $('host').value = llm.host || ''; $('port').value = llm.port || '';
+  $('api_key').value = '';
+  $('keystate').innerHTML = llm.api_key_set ? '<span class="ok">— 저장되어 있음</span>' : '<span class="warn">— 아직 없음</span>';
+  setModelOptions([], llm.model);
+  $('envpath').textContent = (llm.exists ? '설정 파일: ' : '저장하면 이 파일이 만들어집니다: ') + llm.env_file;
+}
+function llmForm() { return {host:v('host'), port:v('port'), api_key:$('api_key').value, model:$('model').value}; }
+async function saveLLM() {
+  const r = await post('/api/llm/save', llmForm());
+  if (r.ok) { showLLM(r.llm); say('llmmsg', '저장했습니다. 이제 [연결 확인]을 눌러 보세요.', 'ok'); }
+  else say('llmmsg', '저장 못 함: ' + r.error, 'bad');
+}
+async function loadModels() {
+  say('llmmsg', '서버에 물어보는 중...', '');
+  const keep = $('model').value;
+  const r = await post('/api/llm/models', llmForm());
+  if (r.ok) { setModelOptions(r.models, keep); say('llmmsg', `모델 ${r.models.length}개를 찾았습니다. 고른 뒤 [저장]을 누르세요.`, 'ok'); }
+  else say('llmmsg', r.error, 'bad');
+}
+
+// ---------- 2. 자르기
+function cutForm() { return {video:v('video'), program:$('program').value, stt:$('stt').value, mp4:$('mp4').checked, no_llm:$('no_llm').checked}; }
+
+// ---------- 작업 실행 / 로그
+async function runAction(name, form) {
+  const r = await post('/api/run/' + name, form);
+  if (!r.ok) { alertBox(r.error); return; }
+  poll();
+}
+function alertBox(text) { $('jobtitle').innerHTML = '<span class="bad">' + esc(text) + '</span>'; }
+async function stopJob() { await post('/api/stop'); poll(); }
+function lineHtml(t) {
+  const cls = /\[실패\]|Traceback|Error|오류|문제가 있었습니다/.test(t) ? 'fail'
+            : /\[성공\]|통과|잘 끝났습니다/.test(t) ? 'good'
+            : /^\[\d+\/\d+\]|^\[\+\]|^==== /.test(t) ? 'step' : '';
+  return cls ? `<span class="${cls}">${esc(t)}</span>` : esc(t);
+}
+let logLines = [];
+async function poll() {
+  let j;
+  try { j = await (await fetch('/api/job?since=' + since)).json(); } catch (e) { $('jobtitle').textContent = '화면 프로그램이 꺼졌습니다. start_gui.bat 을 다시 켜 주세요.'; return; }
+  if (j.seq !== seq) { seq = j.seq; logLines = []; since = 0; if (j.from !== 0) { return poll(); } }
+  logLines.length = j.from; logLines.push(...j.lines); since = j.total;
+  const box = $('log'); const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.innerHTML = logLines.map(lineHtml).join('\n');
+  if (atBottom) box.scrollTop = box.scrollHeight;
+  if (j.seq > 0) {
+    const mins = Math.floor(j.elapsed/60), secs = j.elapsed%60;
+    const t = `${j.title} · ${mins}분 ${secs}초`;
+    $('jobtitle').textContent = j.running ? t + ' · 진행 중...' : t + (j.code === 0 ? ' · 끝' : ' · 멈춤/문제');
+    $('dot').className = 'dot ' + (j.running ? 'run' : (j.code === 0 ? 'done' : 'fail'));
+  }
+  $('stopbtn').disabled = !j.running;
+  if (wasRunning && !j.running) { loadResults(); loadState(); }
+  wasRunning = j.running;
+}
+setInterval(poll, 1000);
+
+// ---------- 결과
+async function openOnPC(body) {
+  const r = await post('/api/open', body);
+  if (!r.ok) alert(r.error);
+}
+async function loadResults() {
+  const r = await (await fetch('/api/results')).json();
+  const box = $('results');
+  if (!r.runs.length) { box.innerHTML = '<p class="hint">아직 결과가 없습니다.' + (r.folder ? '<br><small class="path">' + esc(r.folder) + '</small>' : '') + '</p>'; return; }
+  box.innerHTML = r.runs.map(x => {
+    const when = new Date(x.modified*1000).toLocaleString('ko-KR');
+    const id = esc(x.id);
+    return `<div class="run-item"><b>${id}</b> <span class="hint">${when}</span><br>
+      ${x.report ? `<button class="main" onclick="showReport('${id}')">표 보기</button><button onclick="openOnPC({run:'${id}',name:'report.md'})">표 파일 열기</button>` : '<span class="warn">아직 표가 없습니다 (끝까지 안 돌았음)</span>'}
+      ${x.mp4_count ? `<button onclick="openOnPC({run:'${id}',name:'mp4'})">MP4 폴더 열기 (${x.mp4_count}개)</button>` : ''}
+      <button onclick="openOnPC({run:'${id}',name:'folder'})">폴더 열기</button>
+      ${x.anchors.length ? `<div class="faces">${x.anchors.map(a => `<img title="${a} (누르면 크게 열림)" src="/api/file?run=${id}&name=${a}" onclick="openOnPC({run:'${id}',name:'${a}'})">`).join('')}<br><span class="hint">앵커 A, B 얼굴 사진입니다. 누르면 크게 열립니다.</span></div>` : ''}
+    </div>`;
+  }).join('');
+}
+function mdToHtml(md) {
+  const out = []; let table = null;
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>');
+  const flush = () => { if (table) { out.push('<table>' + table.join('') + '</table>'); table = null; } };
+  for (const line of md.split('\n')) {
+    if (/^\s*\|/.test(line)) {
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
+      const cells = line.trim().replace(/^\||\|$/g, '').split('|');
+      const tag = table ? 'td' : 'th'; table = table || [];
+      table.push('<tr>' + cells.map(c => `<${tag}>${inline(c.trim())}</${tag}>`).join('') + '</tr>');
+      continue;
+    }
+    flush();
+    const h = line.match(/^(#{1,4})\s+(.*)/);
+    if (h) out.push(`<h${h[1].length+1}>${inline(h[2])}</h${h[1].length+1}>`);
+    else if (/^\s*[-*]\s+/.test(line)) out.push('<div>• ' + inline(line.replace(/^\s*[-*]\s+/, '')) + '</div>');
+    else if (line.trim()) out.push('<p>' + inline(line) + '</p>');
+  }
+  flush(); return out.join('\n');
+}
+async function showReport(id) {
+  const r = await fetch(`/api/file?run=${encodeURIComponent(id)}&name=report.md`);
+  $('report').innerHTML = r.ok ? `<hr><h3>${esc(id)} 표</h3>` + mdToHtml(await r.text()) : '<p class="bad">표를 못 읽었습니다.</p>';
+}
+
+// ---------- 추가 도구 (gui/tools/*.json)
+function renderTools(tools) {
+  const box = $('toolbox');
+  const hasHeadTail = tools.some(t => t.id === 'head_tail');
+  let html = tools.map(t => {
+    if (t.error) return `<div class="placeholder"><b>${esc(t.title||t.id)}</b><br>${esc(t.error)}</div>`;
+    const fields = (t.fields||[]).map(f => {
+      const fid = `tool_${esc(t.id)}_${esc(f.name)}`;
+      if (f.type === 'checkbox') return `<div class="check"><input type="checkbox" id="${fid}" ${f.default ? 'checked' : ''}><span>${esc(f.label||f.name)}</span></div>`;
+      if (f.type === 'select') return `<label>${esc(f.label||f.name)}</label><select id="${fid}">${(f.options||[]).map(o => `<option ${String(o)===String(f.default)?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
+      return `<label>${esc(f.label||f.name)}</label><input type="text" id="${fid}" value="${esc(f.default||'')}" placeholder="${esc(f.placeholder||'')}">`;
+    }).join('');
+    return `<div class="run-item"><b style="font-family:inherit">${esc(t.title||t.id)}</b><p class="hint">${esc(t.description||'')}</p>${fields}
+      <button class="main" onclick='runTool(${JSON.stringify(t.id)}, ${JSON.stringify((t.fields||[]).map(f => [f.name, f.type||"text"]))})'>${esc(t.button||'실행')}</button></div>`;
+  }).join('');
+  if (!hasHeadTail) html = `<div class="placeholder"><b>머리·꼬리 규칙 재기</b> (준비 중)<br>유튜브 클립의 앞 무음 길이와 끝나는 모양을 재는 도구입니다. 완성되면 여기에 버튼이 생깁니다.</div>` + html;
+  box.innerHTML = html;
+}
+function runTool(id, fields) {
+  const form = {};
+  for (const [name, type] of fields) { const el = $(`tool_${id}_${name}`); form[name] = type === 'checkbox' ? el.checked : el.value; }
+  runAction('tool:' + id, form);
+}
+
+// ---------- 처음 열 때
+async function loadState() {
+  const s = await (await fetch('/api/state')).json();
+  if (!$('host').matches(':focus')) showLLM(s.llm);
+  renderTools(s.tools);
+  const w = $('pgwarn');
+  if (s.pg.error) w.innerHTML = `<p class="bad">${esc(s.pg.error)}</p>`;
+  else if (!s.pg.config_exists) w.innerHTML = `<p class="warn">아직 설정 파일(config.json)이 없습니다. <button onclick="makeConfig()">설정 파일 만들기</button></p>`;
+  else w.innerHTML = `<p class="hint">자료 폴더: ${esc(s.pg.data_root)} <button style="margin:0 0 0 6px;padding:4px 10px;font-size:14px" onclick="openOnPC({what:'pg_config'})">설정 파일 열기</button></p>`;
+}
+async function makeConfig() { const r = await post('/api/pg/make_config'); alertBox(r.message || r.error); loadState(); }
+loadState(); loadResults(); poll();
+</script>
+</body>
+</html>
