@@ -11,7 +11,8 @@ r"""한 방송 끝까지 시험: 8뉴스 전체 방송 1편을 기사별로 자�
 
   1. 방송 고르기     catalog.json에서 8뉴스 방송 1편 (그날 클립이 많은 것)
   2. 내려받기        그 방송 1편 + 같은 날짜 클립만 (yt-dlp)
-  3. 앵커 얼굴       1초마다 얼굴 찾기 → 가장 많이 나온 두 얼굴 = 앵커 A, B
+  3. 앵커 얼굴       1초마다 얼굴 찾기 → 가장 많이 나온 얼굴 1명 = 이 방송의 앵커
+                     (방송 하나에 앵커는 한 명, 여자/남자 앵커는 방송마다 번갈아 나옴)
   4. 자르기 후보     앵커 얼굴이 다시 나오는 곳 = 새 기사 후보 (segment_broadcast.py와 같은 규칙)
   5. 자막(STT)       유튜브 한국어 자막, 없으면 faster-whisper (설치돼 있을 때)
   6. LLM 판단        후보마다 앞뒤 자막 + 신호(앵커, 기자 클로징 "KBC 000입니다", 앵커 연결 말)를
@@ -43,6 +44,8 @@ import pg_common as pg
 HERE = Path(__file__).resolve().parent
 REMOTE = HERE.parent / 'remote_llm'
 SCHEMA = 'kbc.one-broadcast-test/1'
+# 방송 영상 하나에는 앵커가 한 명만 나옵니다 (여자/남자 앵커는 방송마다 번갈아 나옴).
+ANCHORS_PER_BROADCAST = 1
 
 FACE_MODEL_URLS = {
     'yunet_model': 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/'
@@ -571,15 +574,25 @@ def step_faces(config, root, video, out):
     with np.load(npz) as z:
         faces = {k: z[k] for k in z.files}
     anchors_path = out / 'anchors.json'
+    per_video = int(config['faces'].get('anchors_per_broadcast', ANCHORS_PER_BROADCAST))
+    recomputed = False
+    if anchors_path.exists():
+        saved = pg.read_json(anchors_path)
+        if saved.get('anchors_per_broadcast') != per_video:
+            # made by an older version (2 anchors per video): redo it, and the cuts that used it
+            for old in out.glob('anchor_*.jpg'):
+                old.unlink()
+            anchors_path.unlink()
     if anchors_path.exists():
         anchors = pg.read_json(anchors_path)['anchors']
     else:
+        recomputed = True
         if len(faces['score']) == 0:
             raise SystemExit('[실패] 방송에서 얼굴을 하나도 찾지 못했습니다.')
         labels, cents = af.cluster_embeddings(
             faces['embedding'], config['faces']['cluster_similarity']
         )
-        chosen, sizes = pick_anchor_clusters(labels, config['faces']['anchor_count'])
+        chosen, sizes = pick_anchor_clusters(labels, per_video)
         anchors = []
         for key, k in zip('ABCDEFGH', chosen):
             mask = labels == k
@@ -588,7 +601,7 @@ def step_faces(config, root, video, out):
             anchors.append(
                 {
                     'key': key,
-                    'label': config['faces']['anchor_labels'].get(key),
+                    'label': 'anchor' if per_video == 1 else None,
                     'faces': sizes[k],
                     'centroid': [round(float(v), 6) for v in cents[k]],
                 }
@@ -599,6 +612,7 @@ def step_faces(config, root, video, out):
                 'schema_version': 'kbc.anchor-clusters/1',
                 'generated_at': pg.now(),
                 'scope': video['video_id'],
+                'anchors_per_broadcast': per_video,
                 'anchors': anchors,
             },
         )
@@ -607,7 +621,7 @@ def step_faces(config, root, video, out):
             f'  앵커 {a["key"]}: 얼굴 {a["faces"]}번 (사진: {out / ("anchor_" + a["key"] + ".jpg")})'
         )
     label_of = [a.get('label') or f'anchor_{a["key"]}' for a in anchors]
-    return faces, anchors, label_of
+    return faces, anchors, label_of, recomputed
 
 
 def step_transcript(config, video, out, mode, whisper_model):
@@ -892,12 +906,14 @@ def main(argv=None):
         raise SystemExit('[실패] 방송 영상을 받지 못했습니다. 위의 yt-dlp 오류를 보세요.')
 
     say('[3/7] 앵커 얼굴 찾기')
-    faces, anchors, label_of = step_faces(config, root, video, out)
+    faces, anchors, label_of, recomputed = step_faces(config, root, video, out)
 
     say('[4/7] 앵커 얼굴로 자르기 후보 만들기')
     import segment_broadcast as sb
 
     seg_path = out / 'segments_faces.json'
+    if recomputed and seg_path.exists():
+        seg_path.unlink()
     if seg_path.exists():
         seg_doc = pg.read_json(seg_path)
     else:

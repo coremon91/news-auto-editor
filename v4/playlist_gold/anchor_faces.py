@@ -87,9 +87,11 @@ def assign_faces(emb, anchor_centroids, threshold):
 def presence_intervals(times, names, sample_sec, merge_gap_sec):
     """Turn per-sample anchor names into [{anchor, start_sec, end_sec}] intervals."""
     out = []
-    for t, name in sorted(zip(times, names)):
-        if name is None:
-            continue
+    # Skip non-anchor faces first: several faces can share one sample time, and sorting a
+    # (time, None) pair against (time, 'female') would fail.
+    samples = sorted(((t, n) for t, n in zip(times, names) if n is not None),
+                     key=lambda pair: (pair[0], pair[1]))
+    for t, name in samples:
         last = next((iv for iv in reversed(out) if iv['anchor'] == name), None)
         if last and t - last['end_sec'] <= merge_gap_sec:
             last['end_sec'] = round(t + sample_sec, 3)

@@ -214,3 +214,9 @@ def test_adjust_cut_keeps_cut_while_talking_and_ignores_word_gaps():
     rules = {'head_silence_sec': 0.4, 'tail_silence_other_sec': 1.0}
     # anchor already talking across the cut at 20 s and 50 s: keep both cuts
     assert cr.adjust_cut(20.0, 50.0, speech, rules) == (20.0, 50.0)
+
+
+def test_one_anchor_per_broadcast():
+    # 2026-12-10 PC run: a reporter's face became "anchor B"; one broadcast has one anchor
+    labels = np.array([0] * 167 + [1] * 48 + [2] * 10)
+    assert co.pick_anchor_clusters(labels, co.ANCHORS_PER_BROADCAST)[0] == [0]
