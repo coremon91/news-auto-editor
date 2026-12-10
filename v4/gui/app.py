@@ -281,12 +281,17 @@ def list_results():
                 'anchors': [n for n in ('anchor_A.jpg', 'anchor_B.jpg') if (d / n).is_file()],
             })
     runs.sort(key=lambda r: r['modified'], reverse=True)
-    return {'folder': str(base) if base else None, 'runs': runs}
+    rules = base.parent / 'rules' / 'clip_rules.md' if base else None
+    return {'folder': str(base) if base else None, 'runs': runs,
+            'rules': bool(rules and rules.is_file())}
 
 
 def result_path(run_id, name):
     """결과 폴더 안의 정해진 파일만 허용 (아무 파일이나 열지 못하게)."""
     base = one_test_root()
+    if base and run_id == 'rules':          # 머리·꼬리 규칙 결과 (clip_rules.py)
+        rules = base.parent / 'rules'
+        return {'folder': rules, 'clip_rules.md': rules / 'clip_rules.md'}.get(name)
     if not base or not VIDEO_ID.match(run_id or ''):
         return None
     d = base / run_id
@@ -386,6 +391,8 @@ def start_action(name, form):
             args.append('--mp4')
         if form.get('no_llm'):
             args.append('--no-llm')
+        if form.get('no_rules'):
+            args.append('--no-rules')
         JOB.start('방송 한 편 자르기', py(PG / 'cut_one_broadcast.py', *args), PG)
     elif name.startswith('tool:'):
         tool = next((t for t in load_tools() if t['id'] == name[5:]), None)

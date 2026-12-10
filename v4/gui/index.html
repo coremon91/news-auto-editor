@@ -89,6 +89,7 @@
     </div>
     <div class="check"><input type="checkbox" id="mp4" checked><span>기사별 MP4 파일도 만들기</span></div>
     <div class="check"><input type="checkbox" id="no_llm"><span>LLM 없이 얼굴 규칙만 쓰기 (LLM 서버가 꺼져 있을 때)</span></div>
+    <div class="check"><input type="checkbox" id="no_rules"><span>클립에서 배운 앞뒤 규칙 쓰지 않기 (4번 ②를 했어도 안 쓰고 싶을 때)</span></div>
     <button class="main" onclick="runAction('cut_one', cutForm())">자르기 시작</button>
   </section>
 
@@ -105,8 +106,8 @@
 
   <!-- 4. 추가 도구 (gui/tools/*.json 에서 자동으로 생김) -->
   <section class="card" id="tools">
-    <h2><span class="num">4</span>추가 도구</h2>
-    <p class="hint">새 도구가 준비되면 여기에 버튼이 저절로 생깁니다.</p>
+    <h2><span class="num">4</span>머리·꼬리 규칙 (추가 도구)</h2>
+    <p class="hint">유튜브 클립에서 "앞뒤를 어떻게 자르는지" 배웁니다. ①을 한 번 한 다음 ②를 누르세요. 한 번 해 두면 2번 자르기가 그 규칙을 저절로 씁니다.</p>
     <div id="toolbox"></div>
   </section>
 </div>
@@ -176,7 +177,7 @@ async function loadModels() {
 }
 
 // ---------- 2. 자르기
-function cutForm() { return {video:v('video'), program:$('program').value, stt:$('stt').value, mp4:$('mp4').checked, no_llm:$('no_llm').checked}; }
+function cutForm() { return {video:v('video'), program:$('program').value, stt:$('stt').value, mp4:$('mp4').checked, no_llm:$('no_llm').checked, no_rules:$('no_rules').checked}; }
 
 // ---------- 작업 실행 / 로그
 async function runAction(name, form) {
@@ -221,8 +222,11 @@ async function openOnPC(body) {
 async function loadResults() {
   const r = await (await fetch('/api/results')).json();
   const box = $('results');
-  if (!r.runs.length) { box.innerHTML = '<p class="hint">아직 결과가 없습니다.' + (r.folder ? '<br><small class="path">' + esc(r.folder) + '</small>' : '') + '</p>'; return; }
-  box.innerHTML = r.runs.map(x => {
+  const rules = r.rules ? `<div class="run-item"><b style="font-family:inherit">머리·꼬리 규칙</b><br>
+      <button class="main" onclick="showReport('rules', 'clip_rules.md', '머리·꼬리 규칙')">규칙 표 보기</button>
+      <button onclick="openOnPC({run:'rules',name:'folder'})">규칙 폴더 열기</button></div>` : '';
+  if (!r.runs.length) { box.innerHTML = rules + '<p class="hint">아직 자른 방송이 없습니다.' + (r.folder ? '<br><small class="path">' + esc(r.folder) + '</small>' : '') + '</p>'; return; }
+  box.innerHTML = rules + r.runs.map(x => {
     const when = new Date(x.modified*1000).toLocaleString('ko-KR');
     const id = esc(x.id);
     return `<div class="run-item"><b>${id}</b> <span class="hint">${when}</span><br>
@@ -253,9 +257,9 @@ function mdToHtml(md) {
   }
   flush(); return out.join('\n');
 }
-async function showReport(id) {
-  const r = await fetch(`/api/file?run=${encodeURIComponent(id)}&name=report.md`);
-  $('report').innerHTML = r.ok ? `<hr><h3>${esc(id)} 표</h3>` + mdToHtml(await r.text()) : '<p class="bad">표를 못 읽었습니다.</p>';
+async function showReport(id, name, title) {
+  const r = await fetch(`/api/file?run=${encodeURIComponent(id)}&name=${encodeURIComponent(name || 'report.md')}`);
+  $('report').innerHTML = r.ok ? `<hr><h3>${esc(title || id + ' 표')}</h3>` + mdToHtml(await r.text()) : '<p class="bad">표를 못 읽었습니다.</p>';
 }
 
 // ---------- 추가 도구 (gui/tools/*.json)
@@ -273,7 +277,7 @@ function renderTools(tools) {
     return `<div class="run-item"><b style="font-family:inherit">${esc(t.title||t.id)}</b><p class="hint">${esc(t.description||'')}</p>${fields}
       <button class="main" onclick='runTool(${JSON.stringify(t.id)}, ${JSON.stringify((t.fields||[]).map(f => [f.name, f.type||"text"]))})'>${esc(t.button||'실행')}</button></div>`;
   }).join('');
-  if (!hasHeadTail) html = `<div class="placeholder"><b>머리·꼬리 규칙 재기</b> (준비 중)<br>유튜브 클립의 앞 무음 길이와 끝나는 모양을 재는 도구입니다. 완성되면 여기에 버튼이 생깁니다.</div>` + html;
+  if (!hasHeadTail) html = `<div class="placeholder"><b>머리·꼬리 규칙 재기</b> (준비 중)<br>완성되면 여기에 버튼이 생깁니다.</div>` + html;
   box.innerHTML = html;
 }
 function runTool(id, fields) {

@@ -1,0 +1,10 @@
+{
+  "title": "① 클립 내려받기 (규칙 재기 전에 한 번)",
+  "description": "유튜브 기사 클립을 받아 둡니다. 이미 받은 클립은 건너뜁니다. 100개면 꽤 걸립니다.",
+  "button": "클립 내려받기",
+  "script": "playlist_gold/collect_playlists.py",
+  "args": ["download", "--roles", "clip"],
+  "fields": [
+    {"name": "limit", "label": "몇 개 받을까요?", "type": "text", "flag": "--limit", "default": "100"}
+  ]
+}
