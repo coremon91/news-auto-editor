@@ -486,3 +486,12 @@ def test_presence_intervals_and_article_anchor():
     assert af.article_anchor(iv, 0, 25)[0] == 'female'
     assert af.article_anchor(iv, 29.5, 60)[0] == 'male'
     assert af.article_anchor(iv, 12, 28)[0] is None
+
+
+def test_presence_intervals_with_other_face_at_same_time():
+    # PC run 2026-12-10: an anchor and a non-anchor face in the same sample crashed sorting
+    times = [10.0, 10.0, 11.0, 11.0, 12.0]
+    names = ['female', None, None, 'female', 'male']
+    out = af.presence_intervals(times, names, 1.0, 2.5)
+    assert out == [{'anchor': 'female', 'start_sec': 10.0, 'end_sec': 12.0},
+                   {'anchor': 'male', 'start_sec': 12.0, 'end_sec': 13.0}]
