@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llm_client import LLMError, RemoteLLM, extract_json, load_settings, masked_key  # noqa: E402
+from llm_client import LLMError, RemoteLLM, extract_json, env_file_hints, load_settings, masked_key, DEFAULT_ENV_FILE  # noqa: E402
 
 TEST_PROMPT = '다음 JSON 하나만 답하세요. 설명은 쓰지 마세요: {"ok": true, "answer": "1+1의 답(숫자)"}'
 
@@ -30,6 +30,12 @@ def main(argv=None):
         print('[실패] ' + str(e))
         return 2
     llm = RemoteLLM(s)
+    if s.get('env_file'):
+        print(f'[설정] .env 파일을 읽었습니다: {s["env_file"]}')
+    else:
+        print(f'[주의] .env 파일을 찾지 못했습니다. 이 위치에 만드세요: {DEFAULT_ENV_FILE}')
+        for h in env_file_hints():
+            print(f'       이름이 잘못된 파일이 있습니다: {h}  →  이름을 .env 로 바꾸세요 (끝에 .txt 없이)')
     print(f'[1/3] 서버 주소: {s["base_url"]}  (프로필: {s.get("profile", "-")}, 모델: {s.get("model") or "서버 기본"}, KEY: {masked_key(s.get("api_key"))})')
     try:
         h = llm.health()

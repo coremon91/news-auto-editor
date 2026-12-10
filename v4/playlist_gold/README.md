@@ -1,0 +1,207 @@
+# 재생목록으로 기사 경계 정답 자동 생성 (1단계)
+
+전체 방송(모닝와이드, 8뉴스)을 **먼저 기사별로 자르고**, 그다음 유튜브 기사 클립과 비교해
+맞는지 확인합니다. 클립은 정답이 아니라 "전체 방송의 어디를 자르는지" 보여 주는 참고 자료입니다.
+결과는 `kbc.boundary-labels/1` 형식(방송 1개당 파일 1개)이며 `human_verified: false`입니다.
+사람 검수본을 대신하지 않습니다.
+
+| 재생목록 | 역할 | program |
+|---|---|---|
+| [KBC 모닝와이드](https://www.youtube.com/playlist?list=PLksVplp0JSVp7F-n9fBIw6vesQUHETP86) | 아침 방송 전체본 | `morningwide` |
+| [KBC 8뉴스](https://www.youtube.com/playlist?list=PLksVplp0JSVqQmizef1xDz6lp6gLtmdDb) | 저녁 방송 전체본 | `8news` |
+| [KBC뉴스 기사 클립](https://www.youtube.com/playlist?list=PLksVplp0JSVrcbk1MesDsZoa8RiAIdo3i) | 기사별 클립 (참고용) | `clip` |
+
+같은 기사라도 클립이 **여자 앵커 버전 / 남자 앵커 버전**으로 따로 있을 수 있고, 같은 리포트가
+아침·저녁 방송에 모두 나올 수 있습니다. 그래서 클립 하나를 여러 방송에서 찾고, 찾은 곳을 모두 씁니다.
+
+| 파일 | 하는 일 |
+|---|---|
+| `collect_playlists.py` | yt-dlp로 세 재생목록의 영상 ID·날짜·제목·자막 목록화, 영상·한국어 자막 다운로드 |
+| `anchor_faces.py` | YuNet 얼굴 검출 + SFace 임베딩 군집화로 앵커 분류 (여성/남성 이름은 사람이 한 번 지정) |
+| `segment_broadcast.py` | **① 자르기**: 앵커 화면이 다시 나오는 곳 = 새 기사 시작. 정확한 화면 전환 프레임으로 맞춤 |
+| `match_clips.py` | **② 확인**: 클립 음성을 같은 날짜(±1일) 모든 전체본에서 찾고, 이어서 `verify_cuts.py` 실행 |
+| `verify_cuts.py` | ①의 자른 결과를 클립 위치와 비교해 확정·수정·검수 표시, `labels/` 저장 |
+| `cut_one_broadcast.py` | 방송 1편을 처음부터 끝까지: 자르기 + 원격 LLM 판단 + 클립과 시작·끝 차이 표 |
+| `validate_against_human.py` | 2026-10-28 사람 검수본(15개 기사)과 ①, ② 결과를 각각 비교 |
+| `config.example.json` | 재생목록, 경로, 임계값 설정 예시 |
+
+## 실행 환경 (사용자 Windows PC)
+
+클라우드 작업 환경은 YouTube에 접속할 수 없으므로 모든 명령은 PC에서 실행합니다.
+
+1. Python 3.10 이상, FFmpeg(ffmpeg·ffprobe가 PATH에 있거나 config의 `tools`에 경로 지정)
+2. 패키지
+
+   ```powershell
+   python -m pip install -U "yt-dlp[default]" numpy opencv-python-headless
+   ```
+
+   yt-dlp는 YouTube 처리에 JavaScript 런타임이 필요합니다. config의 `download.js_runtimes`가
+   `"node"`로 되어 있습니다. Deno를 쓰려면 `"deno"`로 바꾸세요.
+3. 얼굴 모델 2개를 OpenCV Zoo에서 받아 `playlist_gold\models\`에 둡니다.
+   - `face_detection_yunet_2023mar.onnx` (기존 v4에서 쓰던 YuNet 파일을 복사해도 됩니다)
+   - `face_recognition_sface_2021dec.onnx`
+4. 설정 파일 만들기
+
+   ```powershell
+   Copy-Item config.example.json config.json
+   notepad config.json
+   ```
+
+   - `data_root`: 영상과 결과를 둘 폴더 (기본 `D:\data\kbc\playlists`)
+   - `playlists`: 전체본 2개(`role: broadcast`)와 클립 1개(`role: clip`). **예전 config.json을 쓰고 있다면
+     8뉴스 항목이 없으니 config.example.json을 다시 복사**하세요(`data_root`만 옮겨 적으면 됩니다).
+   - 로그인이 필요하면 `download.cookies_from_browser`에 `"chrome"`, 또는 `cookies_file`에 cookies.txt 경로
+
+## 실행 순서
+
+```powershell
+cd D:\src\news-auto-editor\v4\playlist_gold
+
+# 0) 목록 만들기 (다운로드 없음): catalog.json / catalog.csv
+python collect_playlists.py list
+#    "dates with both 8news and clips" 와 "... morningwide and clips" 가 각각 나옵니다.
+
+# 0-1) 다운로드. 이미 받은 영상은 다시 받지 않습니다.
+#      처음엔 10-28 하나만: 8뉴스 전체본 l8kl_k2YpoY 와 그날 클립
+python collect_playlists.py download --limit 3
+python collect_playlists.py download
+
+# 1) 앵커 얼굴: 전체본마다 1초 간격 얼굴 검출 → 군집 → 사진 보고 여자/남자 지정
+python anchor_faces.py extract
+python anchor_faces.py cluster        # faces\anchor_A.jpg, anchor_B.jpg 생성
+#   두 사진을 열어 보고 config.json 의 faces.anchor_labels 를 {"A": "female", "B": "male"} 처럼 채움
+#   (또는 앵커 사진이 있으면 다음 단계에 --female-ref 여성.jpg --male-ref 남성.jpg 를 붙여도 됩니다)
+
+# 2) ① 전체 방송을 기사별로 자르기 → segments\<전체본ID>.json
+python segment_broadcast.py run
+python segment_broadcast.py run --videos l8kl_k2YpoY   # 한 방송만
+
+# 3) ② 클립과 비교 → matches\matches.json, labels\<전체본ID>.json, matches\review_queue.csv
+python match_clips.py run
+python match_clips.py run --dates 2026-10-28           # 특정 날짜만
+#   ①을 다시 돌렸으면 오디오 매칭 없이 비교만: python verify_cuts.py
+
+# 4) 10-28 사람 검수본과 비교 → validation\l8kl_k2YpoY.md / .json
+python validate_against_human.py
+```
+
+`dates with both ... and clips`가 0이면 날짜 인식이 안 된 것입니다. `catalog.csv`의
+`broadcast_date`를 확인하고, 틀린 영상은 `date_overrides.csv`(`video_id,broadcast_date`)에 적은 뒤
+`python collect_playlists.py scan`을 실행하세요. 날짜는 제목 → release_date → upload_date 순으로 읽습니다.
+
+## ① 자르기 (`segment_broadcast.py`)
+
+뉴스는 "앵커 소개 → 기자 리포트 → 다음 앵커 소개" 순서라서, 리포트 화면 뒤에 앵커가 다시 나오는 곳이
+새 기사 시작입니다.
+
+1. `anchor_faces.py extract`가 1초 간격으로 저장한 얼굴을 앵커 군집에 배정해 앵커 화면 구간을 만듭니다.
+2. 앞 앵커 구간과 `segment.min_gap_sec`(3초) 넘게 떨어진 앵커 구간 = 기사 시작. 앵커가 바뀌며 바로 이어지면
+   `anchor_switch`로 표시하고 나눕니다.
+3. 시작점을 FFmpeg로 앞 1초 안의 화면 전환 프레임에 맞춥니다(`refine_cut`). 못 찾으면 `no_cut_found`.
+4. 기사 끝 = 다음 기사 시작. 맨 끝 20초 이하 앵커 구간은 클로징으로 빼고, 첫 기사 앞은 오프닝입니다.
+
+검수 표시(`needs_review`)가 붙는 경우: `opening_greeting_possible`(첫 기사에 방송 인사가 들어 있을 수 있음),
+`last_end_unverified`(마지막 기사 끝), `short_segment`(25초 미만)와 그 다음 기사(`after_short_segment`),
+`anchor_switch`, `no_cut_found`.
+이 표시는 ②에서 클립으로 확인되면 지워집니다.
+
+10-28 저장 자료(얼굴 위치·화면 전환)로 시험하면 16개로 잘리고, 사람 정답 15개 중 13개 시작이 1프레임 안에서
+맞았습니다. 첫 기사는 방송 인사(약 4.2초)가 들어가 어긋났고, 11번 기사(광융합엑스포)는 중간에 앵커가 다시
+나온 917초에서 한 번 더 잘렸습니다. 두 곳 모두 검수 표시가 붙고, 해당 클립이 있으면 ②에서 고쳐집니다.
+(실제 PC에서는 SFace 군집으로 앵커를 찾으므로 결과가 다를 수 있습니다.)
+
+## 한 방송 끝까지 시험 (`cut_one_broadcast.py`)
+
+8뉴스 1편을 골라 **내려받기 → 앵커 얼굴 → 자르기 후보 → 자막 → 원격 LLM 판단 → 클립 비교**를
+명령 하나로 합니다. 재생목록 전체를 받지 않고 그 방송과 같은 날짜 클립만 받습니다.
+
+```powershell
+python cut_one_broadcast.py                      # 클립이 3개 이상 있는 가장 최근 8뉴스를 자동 선택
+python cut_one_broadcast.py --video l8kl_k2YpoY  # 방송 직접 지정
+python cut_one_broadcast.py --mp4                # 기사별 MP4도 만들기
+python cut_one_broadcast.py --no-llm             # LLM 없이 얼굴 규칙만
+python cut_one_broadcast.py --profile nemotron   # 다른 LLM 프로필
+```
+
+- LLM 서버 주소·KEY는 `..\remote_llm\.env`를 그대로 씁니다 (`check_llm.py`가 통과하면 준비 끝).
+- LLM은 얼굴 규칙이 만든 후보 지점마다 앞뒤 45초 자막과 신호(앞뒤 앵커, 바로 앞 기자 클로징
+  "KBC 000입니다", 앵커 연결 말, 끝인사)를 받아 `new_item` / `same_item` / `closing`을 고르고 기사 제목과
+  검색용 핵심어를 붙입니다. 컷 시각 자체는 화면 전환 프레임을 그대로 씁니다. 답이 깨지면 얼굴 규칙대로 둡니다.
+- 자막: 유튜브 한국어 자막(.vtt)을 먼저 쓰고, 없으면 `faster-whisper`가 설치돼 있을 때 그것으로 만듭니다.
+- 앵커 얼굴은 이 방송 안에서 가장 많이 나온 두 얼굴입니다(둘째 얼굴이 첫째의 20% 미만이면 앵커 1명으로 봄).
+  얼굴 모델 파일이 없으면 OpenCV Zoo에서 자동으로 받습니다.
+- 결과 `<data_root>\one_test\<방송ID>\`: `report.md`(기사별 시작·끝 차이 표, "얼굴 규칙만"과 "얼굴 + LLM" 요약),
+  `report.csv`, `items.json`(최종 기사, 제목, 핵심어), `llm_qwen\`(후보별 질문 답), `anchor_A.jpg`/`anchor_B.jpg`,
+  `matches.json`, `mp4\`.
+- 차이 = 우리 컷 − 클립(초). 시작은 앵커 소개까지 같은 클립만 비교하고, 다른 앵커 버전 클립은 본문 위치만 봅니다.
+- 이미 끝난 단계는 건너뜁니다. 단계를 다시 하려면 결과 폴더의 해당 파일(`transcript.json`, `segments_faces.json`,
+  `llm_*\`, `matches.json`)을 지우세요.
+
+## ② 클립과 비교 (`match_clips.py` → `verify_cuts.py`)
+
+클립 음성을 같은 날짜(±1일) **모든** 전체본에서 찾습니다. 찾은 위치마다:
+
+- `intro_matched: true`: 클립 앞부분(앵커 소개)까지 이 방송과 같음 → 시작점을 정확히 확인할 수 있음
+- `intro_matched: false`: 다른 앵커 버전이라 소개는 다르고 리포트만 같음 → 리포트가 이 기사 안에 있는지만 확인
+- `outro_matched`: 클립 끝까지 같은지 → 끝점 확인
+
+그다음 ①의 결과에 규칙을 적용합니다.
+
+1. **합치기**: 클립 하나의 리포트 한가운데에 ① 자른 점이 있으면 그 점은 잘못 자른 것이라 지웁니다(`merged_by_clip`).
+2. **나누기**: ① 기사 하나에 서로 다른 기사 클립이 둘 들어 있으면, 같은 소개 클립의 시작에서 나눕니다(`split_by_clip`).
+   나눌 수 없으면 `multiple_articles_in_segment`로 검수 대상.
+3. **확인**: 같은 소개 클립과 시작이 0.5초, 끝이 1초 안이면 `confirmed`. 첫 기사는 클립이 방송 인사를 빼고
+   시작하면 클립 시작으로 옮기고(`start_from_clip`), 마지막 기사는 클립 끝으로 맞춥니다(`end_from_clip`).
+
+`clip_check` 값: `confirmed`(시작·끝 모두 확인), `partly_confirmed`(일부만), `no_clip`(클립 없음, ① 결과 그대로),
+`conflict`(클립과 어긋남 → 항상 검수 대상). 클립이 없는 기사를 모두 검수 대상으로 하려면
+`verify.review_unverified`를 `true`로 바꾸세요.
+
+## 결과 파일
+
+`data_root` 아래:
+
+- `catalog.json`, `catalog.csv`: 영상 ID, 역할, program, 방송일, 제목, 길이, 자막 언어, 내려받은 파일
+- `media\broadcast\`, `media\clip\`: 영상(`<ID>.mp4`), 자막(`.vtt`), `.info.json`
+- `faces\`: 얼굴 검출(`<ID>.npz`), 앵커 군집(`anchors.json`, `anchor_A.jpg` …)
+- `segments\<전체본ID>.json`: ① 자른 결과 (`kbc.auto-segments/1`)
+- `matches\matches.json`: 클립마다 찾아 본 모든 전체본, 위치, 점수, 소개/끝 일치 여부
+- `matches\review_queue.csv`: 사람이 봐야 하는 기사(`kind=article`)와 어디서도 못 찾은 클립(`kind=clip`)
+- `labels\<전체본ID>.json`: 2단계 데이터셋 입력 (`kbc.boundary-labels/1`, `label_method: anchor_cut_then_clip_check`)
+- `validation\l8kl_k2YpoY.md`: 검수본 비교표 (①만, ①+② 두 단계)
+
+시각은 전체본의 첫 영상 프레임을 0초로 하는 초 단위이고(오디오 시작 오프셋 보정),
+프레임 번호는 `round(초 × 29.97)`입니다. 기존 v4 시간축과 같습니다.
+
+## 오디오 매칭과 신뢰도
+
+1. 16 kHz 모노 음성에서 20 ms 간격 32개 대역 로그 에너지를 만듭니다(전체본은 `cache\features`에 저장).
+2. 클립의 앞·가운데·뒤 8초를 전체본 전체와 정규화 상호상관으로 비교해 위치를 찾습니다.
+3. 원 파형으로 위치를 샘플 단위까지 다듬습니다.
+4. 그 위치에서 클립을 1초씩 나눠 전체본과 맞는지 봅니다(`coverage`).
+
+`confidence = coverage × min(1, distinctiveness / 0.5)`. 신뢰도 `match.accept_confidence`(0.5) 이상,
+`min_distinctiveness` 이상, `anchors_disagree`(클립 조각이 방송의 서로 다른 곳에 맞음)와 `out_of_bounds`가
+없을 때만 그 위치를 비교에 씁니다. 앞이 안 맞는 것(`head_unmatched`)은 다른 앵커 버전일 수 있으므로 오류가
+아닙니다. 임계값은 합성 음성으로 정했습니다. 10-28 비교 결과를 보고 config의 값을 조정하세요.
+
+## 한계
+
+- 앵커가 아닌 사람(대담 손님 등)이 앵커 군집에 섞이면 잘못 자를 수 있습니다. `anchor_A.jpg`/`anchor_B.jpg`를 꼭 보세요.
+  모닝와이드 진행자가 8뉴스와 다르면 `faces.anchor_count`를 늘려 `cluster`를 다시 돌리세요.
+- 앵커 화면 없이 바로 이어지는 단신(앵커 목소리만 나오는 화면)은 ①에서 앞 기사와 합쳐집니다. 그 기사의 클립이
+  있으면 ②에서 나뉘고, 없으면 그대로 남습니다.
+- 여성/남성 이름은 사람이 군집 사진을 보고 한 번 정해야 합니다. 임베딩만으로 성별을 정하지 않습니다.
+- 10-28 검수본은 모델 보조 후 사람이 확정한 편집본이므로, 비교 결과는 독립 정확도가 아니라 확정 편집과의 일치도입니다.
+
+## 테스트 (YouTube·모델 없이)
+
+```powershell
+python -m pip install pytest
+python -m pytest -q
+```
+
+합성 음성을 AAC로 인코딩해 매칭 위치(±0.05초), 다른 앵커 소개가 붙은 클립, 아침·저녁 방송 양쪽에서 찾기,
+무관한 클립 거부, ① 앵커 구간 → 기사 나누기, FFmpeg 화면 전환 프레임 찾기, ② 합치기·나누기·인사 제거,
+실제 10-28 저장 자료로 ①과 ②를 돌려 사람 검수본과 비교, 앵커 군집을 확인합니다.

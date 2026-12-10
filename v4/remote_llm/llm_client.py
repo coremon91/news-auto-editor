@@ -27,6 +27,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_CONFIG = HERE / 'llm_config.json'
 DEFAULT_ENV_FILE = HERE / '.env'
+# also accepted, in this order, so it works no matter which folder the owner put it in
+ENV_SEARCH = (HERE / '.env', HERE.parent / '.env', HERE.parent.parent / '.env')
 DEFAULTS = {
     'base_url': 'http://127.0.0.1:8080',
     'model': '',            # llama-server serves one model; empty = whatever it loaded
@@ -48,7 +50,15 @@ def read_env_file(path):
     p = Path(path)
     if not p.exists():
         return values
-    for line in p.read_text(encoding='utf-8-sig').splitlines():
+    raw = p.read_bytes()
+    if raw[:2] in (b'\xff\xfe', b'\xfe\xff'):          # Notepad "Unicode" (UTF-16)
+        text = raw.decode('utf-16')
+    else:
+        try:
+            text = raw.decode('utf-8-sig')
+        except UnicodeDecodeError:                      # Notepad "ANSI" (Korean Windows = cp949)
+            text = raw.decode('cp949', 'replace')
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith('#') or '=' not in line:
             continue
@@ -63,6 +73,24 @@ def read_env_file(path):
             val = val.split(' #', 1)[0].rstrip()
         values[key] = val
     return values
+
+
+def find_env_file(cwd=None):
+    """Return the .env to use, or None. Looks next to this file, in v4/, the repo root, then the current folder."""
+    for p in ENV_SEARCH + (Path(cwd or Path.cwd()) / '.env',):
+        if p.is_file():
+            return p
+    return None
+
+
+def env_file_hints(cwd=None):
+    """Common mistakes: Notepad saved '.env.txt', or the file is named 'env' without the dot."""
+    hints = []
+    for folder in {p.parent for p in ENV_SEARCH} | {Path(cwd or Path.cwd())}:
+        for wrong in ('.env.txt', 'env', 'env.txt', '.env.example.txt'):
+            if (folder / wrong).is_file():
+                hints.append(folder / wrong)
+    return sorted(hints)
 
 
 def _apply_env(settings, env, prefix):
@@ -81,7 +109,8 @@ def _apply_env(settings, env, prefix):
 
 def load_settings(config_path=None, profile=None, overrides=None, environ=None, env_file=None):
     shell = dict(os.environ if environ is None else environ)
-    env = read_env_file(env_file or DEFAULT_ENV_FILE)
+    used = Path(env_file) if env_file else find_env_file()
+    env = read_env_file(used) if used else {}
     env.update({k: v for k, v in shell.items() if v})   # shell wins over .env
     settings = dict(DEFAULTS)
     path = Path(config_path) if config_path else DEFAULT_CONFIG
@@ -109,6 +138,7 @@ def load_settings(config_path=None, profile=None, overrides=None, environ=None, 
             settings[key] = val
     settings['base_url'] = normalize_base_url(settings['base_url'])
     settings['timeout_sec'] = float(settings['timeout_sec'])
+    settings['env_file'] = str(used) if used and used.is_file() else None
     return settings
 
 
