@@ -32,6 +32,7 @@
 
 - `media_stt.py`: 원본 해시/스트림 메타데이터, PTS 기반 오디오 정렬, RGB 프레임, STT, YouTube 자막 비교, 120초 입력.
 - `infer_qwen.py`: A/B/C 원본 모델 추론, 응답 검증, 원본 시간 복원, 클립 경계 병합 및 애매한 경계 재분석.
+- `remote_llm/`: 이 PC에 LLM이 없을 때, 다른 컴퓨터의 llama.cpp 서버(IP:포트)에 같은 질문을 보내 같은 형식의 결과를 만든다. 연결 확인 `check_llm.py`, 추론 `infer_remote.py`, 쉬운 안내 `remote_llm/README.md`.
 - `postprocess_seams.py`: 추론 원문을 보존하고, 경계 JSON 코드 블록만 동일하게 정규화한 뒤 재병합한다. 평가 영상 추론 전에 별도 프로토콜을 고정하며 모델·정답은 사용하지 않는다.
 - `export_review.py`: 원본 프레임 변화·음성 저에너지·STT 단어 중간 절단 진단, 사람 검수용 MP4와 CSV/HTML.
 - `evaluate_baseline.py`: 사람 검수 정답만 허용하는 기사 구간/경계/전환 평가.
