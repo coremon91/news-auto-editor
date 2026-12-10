@@ -13,3 +13,8 @@ samples/*.wav
 .whisper/
 *.pt
 *.bin
+
+# secrets (LLM server IP/port/key)
+.env
+.env.*
+!.env.example

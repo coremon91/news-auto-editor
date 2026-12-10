@@ -126,17 +126,44 @@ class RemoteTests(unittest.TestCase):
         host, port = self.url.rsplit(':', 1)
         env.write_text(f'LLM_HOST={host[7:]}\nLLM_PORT={port}\nLLM_API_KEY=top-secret-key\n', encoding='utf-8')
         import llm_client
-        old = llm_client.DEFAULT_ENV_FILE
-        llm_client.DEFAULT_ENV_FILE = env
+        old = llm_client.ENV_SEARCH
+        llm_client.ENV_SEARCH = (env,)
         try:
             out = io.StringIO()
             with redirect_stdout(out):
                 code = check_llm.main([])
         finally:
-            llm_client.DEFAULT_ENV_FILE = old
+            llm_client.ENV_SEARCH = old
         self.assertEqual(code, 0, out.getvalue())
         self.assertNotIn('top-secret-key', out.getvalue())
         self.assertIn('KEY: 설정됨', out.getvalue())
+        self.assertIn('.env 파일을 읽었습니다', out.getvalue())
+
+    def test_env_file_encodings(self):
+        import llm_client
+        body = '# 메모장 주석\nLLM_HOST=203.0.113.9\nLLM_PORT=9931\nLLM_API_KEY=k\n'
+        for enc in ('utf-16', 'utf-8-sig', 'cp949'):
+            env = self.dir / ('e_' + enc)
+            env.write_bytes(body.replace('\n', '\r\n').encode(enc))
+            vals = llm_client.read_env_file(env)
+            self.assertEqual((vals['LLM_HOST'], vals['LLM_PORT']), ('203.0.113.9', '9931'), enc)
+
+    def test_env_found_in_parent_folder_and_txt_hint(self):
+        import llm_client
+        sub, parent = self.dir / 'v4' / 'remote_llm', self.dir / 'v4'
+        sub.mkdir(parents=True)
+        old = llm_client.ENV_SEARCH
+        llm_client.ENV_SEARCH = (sub / '.env', parent / '.env', self.dir / '.env')
+        try:
+            (sub / '.env.txt').write_text('LLM_HOST=x', encoding='utf-8')
+            self.assertIn(sub / '.env.txt', llm_client.env_file_hints(cwd=self.dir))
+            self.assertIsNone(llm_client.find_env_file(cwd=self.dir / 'nowhere'))
+            (parent / '.env').write_text('LLM_HOST=203.0.113.9\nLLM_PORT=9931\n', encoding='utf-8')
+            s = load_settings(None, None, environ={})
+            self.assertEqual(s['base_url'], 'http://203.0.113.9:9931')
+            self.assertEqual(s['env_file'], str(parent / '.env'))
+        finally:
+            llm_client.ENV_SEARCH = old
 
     def test_chat_strips_thinking(self):
         ans, _ = RemoteLLM(self.settings()).chat('hi')
