@@ -123,8 +123,12 @@ python collect_playlists.py download --roles clip --limit 100   # 클립 100개�
 python clip_rules.py all                                         # 재기 + 규칙 만들기
 ```
 
-- 클립마다(FFmpeg `silencedetect` + `blackdetect`): 앞 무음, 끝 무음, 앞·끝 검은 화면, 끝 20초 안에 기자 끝인사
-  ("KBC 000입니다") 자막이 있는지와 그 뒤 몇 초에 끝나는지.
+- **엔딩 화면 먼저 빼기**: 완성된 클립은 끝에 모두 같은 화면으로 끝납니다. 클립들의 마지막 15초를 끝에서부터
+  서로 맞대서(1초에 10장, 작은 흑백 그림) 공통 화면의 길이를 찾고, 그만큼 빼고 잽니다. 찾은 화면은
+  `rules\end_card.mp4`로 저장되고, `cut_one_broadcast.py --mp4`가 우리 클립 끝에 붙입니다.
+  (앞쪽 공통 화면은 앵커 화면과 헷갈릴 수 있어 기본으로 찾지 않습니다. config `clip_rules.detect_head_card`)
+- 그다음 본문 기준으로(FFmpeg `silencedetect` + `blackdetect`): 앞 무음, 끝 무음, 앞·끝 검은 화면, 끝 20초 안에
+  기자 끝인사("KBC 000입니다") 자막이 있는지와 그 뒤 몇 초에 본문이 끝나는지.
 - 규칙 = 클립들의 가운데 값. 클립이 5개보다 적으면 규칙을 만들지 않습니다.
 - 결과: `<data_root>\rules\clip_rules.md`(쉬운 표), `clip_rules.json`(프로그램용), `clip_measurements.json`(클립별 값).
 - `cut_one_broadcast.py`는 `clip_rules.json`이 있으면 기사마다 **첫 소리 − 앞 무음**에서 시작하고

@@ -220,3 +220,38 @@ def test_one_anchor_per_broadcast():
     # 2026-12-10 PC run: a reporter's face became "anchor B"; one broadcast has one anchor
     labels = np.array([0] * 167 + [1] * 48 + [2] * 10)
     assert co.pick_anchor_clusters(labels, co.ANCHORS_PER_BROADCAST)[0] == [0]
+
+
+def test_card_lengths_finds_shared_end_screen():
+    rng = np.random.default_rng(0)
+    card = rng.integers(0, 255, (20, 36, 64)).astype(np.float32)  # 2 s at 10 fps, from the end
+    seqs = []
+    for i, n in enumerate([20, 20, 20, 19, 20]):
+        body = rng.integers(0, 255, (30, 36, 64)).astype(np.float32)
+        seqs.append(np.concatenate([card[:n] + rng.normal(0, 2, (n, 36, 64)), body]))
+    lengths, sec = cr.card_lengths(seqs, 0.1, cr.DEFAULTS)
+    assert sec == 2.0 and lengths[3] == 1.9
+    # clips ending on different pictures: no shared screen
+    other = [rng.integers(0, 255, (40, 36, 64)) for _ in range(5)]
+    assert cr.card_lengths(other, 0.1, cr.DEFAULTS) == ([0.0] * 5, 0.0)
+
+
+def test_measure_raw_skips_end_card():
+    # body ends at 60 s with 0.8 s quiet, then a 2 s end card with music (no silence)
+    raw = {'video_start': 0.0, 'video_end': 62.0, 'silences': [[0.0, 0.3], [59.2, 60.0]],
+           'blacks': [], 'signoff_cue_ends': [58.9]}
+    m = cr.measure_raw(raw, cr.DEFAULTS, 0.0, 2.0)
+    assert m['tail_card_sec'] == 2.0 and m['duration_sec'] == 60.0
+    assert m['tail_silence_sec'] == 0.8 and m['head_silence_sec'] == 0.3
+    assert m['ending'] == 'signoff' and m['signoff_to_end_sec'] == 1.1
+    assert cr.measure_raw(raw, cr.DEFAULTS)['tail_silence_sec'] == 0.0  # card hides the quiet part
+
+
+def test_mp4_command_appends_end_card():
+    cmd = co.mp4_command('ffmpeg', 'b.mp4', 10.0, 50.0, 'o.mp4', (1280, 720), None, 'end.mp4')
+    graph = cmd[cmd.index('-filter_complex') + 1]
+    i = cmd.index('b.mp4')
+    assert cmd[i - 5:i + 1] == ['-ss', '10.000', '-t', '50.000', '-i', 'b.mp4']
+    assert 'end.mp4' in cmd and '[v0][a0][v1][a1]concat=n=2:v=1:a=1' in graph
+    plain = co.mp4_command('ffmpeg', 'b.mp4', 10.0, 50.0, 'o.mp4', (1280, 720))
+    assert '-filter_complex' not in plain
