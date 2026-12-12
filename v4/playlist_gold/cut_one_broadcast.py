@@ -752,45 +752,81 @@ def step_match(config, root, catalog, video, out):
     return matches, not_found
 
 
-def step_mp4(config, video, items, out):
+def card_paths(config, rules):
+    """규칙에 있는 앞/끝 공통 화면 파일 (없으면 None)."""
+    folder = pg.data_root(config) / 'rules'
+    out = []
+    for key in ('head_card_file', 'end_card_file'):
+        name = (rules or {}).get(key)
+        out.append(folder / name if name and (folder / name).exists() else None)
+    return tuple(out)
+
+
+def mp4_command(ffmpeg, src, start, length, dest, size, head_card=None, end_card=None):
+    """방송 [start, start+length) 를 자르고, 있으면 앞/끝 공통 화면을 붙여 MP4 하나로."""
+    enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k',
+           '-movflags', '+faststart', str(dest)]
+    body = ['-ss', f'{start:.3f}', '-t', f'{length:.3f}', '-i', str(src)]
+    if not head_card and not end_card:
+        return [ffmpeg, '-nostdin', '-v', 'error', '-y'] + body + enc
+    cmd = [ffmpeg, '-nostdin', '-v', 'error', '-y']
+    parts = []
+    if head_card:
+        cmd += ['-i', str(head_card)]
+        parts.append(len(parts))
+    cmd += body
+    body_index = len(parts)
+    parts.append(body_index)
+    if end_card:
+        cmd += ['-i', str(end_card)]
+        parts.append(len(parts))
+    w, h = size
+    chains = []
+    for i in parts:
+        chains.append(f'[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,'
+                      f'pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30000/1001,format=yuv420p[v{i}]')
+        chains.append(f'[{i}:a]aresample=48000,aformat=channel_layouts=stereo[a{i}]')
+    joined = ''.join(f'[v{i}][a{i}]' for i in parts)
+    graph = ';'.join(chains) + f';{joined}concat=n={len(parts)}:v=1:a=1[v][a]'
+    return cmd + ['-filter_complex', graph, '-map', '[v]', '-map', '[a]'] + enc
+
+
+def video_size(path, ffprobe):
+    out = subprocess.run([pg.find_tool(ffprobe), '-v', 'error', '-select_streams', 'v:0',
+                          '-show_entries', 'stream=width,height', '-of', 'csv=p=0', str(path)],
+                         capture_output=True, check=True).stdout.decode().strip()
+    w, h = (int(x) for x in out.split(',')[:2])
+    return w, h
+
+
+def step_mp4(config, video, items, out, rules=None):
     folder = out / 'mp4'
     folder.mkdir(exist_ok=True)
     ffmpeg = pg.find_tool(config['tools']['ffmpeg'])
+    head_card, end_card = card_paths(config, rules)
+    if end_card:
+        say(f'  끝에 공통 엔딩 화면을 붙입니다: {end_card.name}')
+    if head_card:
+        say(f'  앞에 공통 화면을 붙입니다: {head_card.name}')
+    size = video_size(video['local_media'], config['tools']['ffprobe'])
+    manifest = folder / 'made.json'
+    made = pg.read_json(manifest) if manifest.exists() else {}
     for it in items:
         name = re.sub(r'[\\/:*?"<>|]', '', it.get('title') or '')[:30].strip()
         dest = (
             folder
             / f'{it["item_no"]:02d}_{int(it["start_sec"]):05d}{("_" + name) if name else ""}.mp4'
         )
-        if dest.exists():
+        key = [round(it['start_sec'], 3), round(it['end_sec'], 3),
+               head_card.name if head_card else None, end_card.name if end_card else None]
+        if dest.exists() and made.get(dest.name) == key:
             continue
-        cmd = [
-            ffmpeg,
-            '-nostdin',
-            '-v',
-            'error',
-            '-ss',
-            f'{it["start_sec"]:.3f}',
-            '-i',
-            video['local_media'],
-            '-t',
-            f'{it["end_sec"] - it["start_sec"]:.3f}',
-            '-c:v',
-            'libx264',
-            '-preset',
-            'veryfast',
-            '-crf',
-            '20',
-            '-c:a',
-            'aac',
-            '-b:a',
-            '160k',
-            '-movflags',
-            '+faststart',
-            str(dest),
-        ]
+        cmd = mp4_command(ffmpeg, video['local_media'], it['start_sec'],
+                          it['end_sec'] - it['start_sec'], dest, size, head_card, end_card)
         say(f'  MP4: {dest.name}')
         subprocess.run(cmd, check=True)
+        made[dest.name] = key
+        save(manifest, made)
 
 
 def apply_clip_rules(config, video, items, rules, out, cr):
@@ -1000,7 +1036,7 @@ def main(argv=None):
     )
     if args.mp4:
         say('[+] 기사별 MP4 만들기')
-        step_mp4(config, video, items, out)
+        step_mp4(config, video, items, out, rule_doc['rules'] if info_rules else None)
 
     say('')
     say('==== 결과 ====')
