@@ -829,19 +829,26 @@ def step_mp4(config, video, items, out, rules=None):
         save(manifest, made)
 
 
-def apply_clip_rules(config, video, items, rules, out, cr):
-    """방송 전체의 무음 구간을 한 번 재고, 기사마다 앞뒤를 규칙대로 다듬습니다."""
+def broadcast_silences(config, video, out, cr=None):
+    """방송 전체의 무음 구간 [(시작, 끝)] (방송 첫 영상 프레임 = 0초). out/silences.json 에 저장해 둡니다."""
+    if cr is None:
+        import clip_rules as cr
     path = out / 'silences.json'
     params = dict(cr.DEFAULTS, **config.get('clip_rules', {}))
     if path.exists() and pg.read_json(path).get('silence_db') == params['silence_db']:
-        silences = [tuple(x) for x in pg.read_json(path)['silences']]
-    else:
-        say('  방송 전체의 무음 구간을 찾습니다 (1~3분).')
-        v0, v1, _ = cr.probe(video['local_media'], config['tools']['ffprobe'])
-        err = cr.run_detect(video['local_media'], params, config['tools']['ffmpeg'], video=False)
-        silences, _ = cr.parse_intervals(err, v1)
-        silences = [(round(a - v0, 3), round(b - v0, 3)) for a, b in silences]
-        save(path, {'silence_db': params['silence_db'], 'silences': silences})
+        return [tuple(x) for x in pg.read_json(path)['silences']]
+    say('  방송 전체의 무음 구간을 찾습니다 (1~3분).')
+    v0, v1, _ = cr.probe(video['local_media'], config['tools']['ffprobe'])
+    err = cr.run_detect(video['local_media'], params, config['tools']['ffmpeg'], video=False)
+    silences, _ = cr.parse_intervals(err, v1)
+    silences = [(round(a - v0, 3), round(b - v0, 3)) for a, b in silences]
+    save(path, {'silence_db': params['silence_db'], 'silences': silences})
+    return silences
+
+
+def apply_clip_rules(config, video, items, rules, out, cr):
+    """방송 전체의 무음 구간을 한 번 재고, 기사마다 앞뒤를 규칙대로 다듬습니다."""
+    silences = broadcast_silences(config, video, out, cr)
     adjusted = []
     for it in items:
         speech = cr.speech_from_silences(silences, it['start_sec'] - 1.0, it['end_sec'] + 1.0)
@@ -886,32 +893,11 @@ def write_csv(path, rows):
             w.writerow({**r, 'notes': '; '.join(r['notes'])})
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    ap.add_argument('--config', default=str(HERE / 'config.json'))
-    ap.add_argument('--video', help='전체 방송 영상 ID (안 쓰면 자동으로 고름)')
-    ap.add_argument(
-        '--program', default='8news', help='자동으로 고를 방송 (8news 또는 morningwide)'
-    )
-    ap.add_argument(
-        '--stt',
-        choices=['auto', 'subtitle', 'whisper'],
-        default='auto',
-        help='auto=유튜브 자막 먼저, 없으면 faster-whisper',
-    )
-    ap.add_argument('--whisper-model', default='small')
-    ap.add_argument('--no-llm', action='store_true', help='LLM 없이 얼굴 규칙만')
-    ap.add_argument('--profile', help='remote_llm 프로필 (qwen 또는 nemotron)')
-    ap.add_argument('--timeout', type=float)
-    ap.add_argument('--mp4', action='store_true', help='기사별 MP4도 만들기')
-    ap.add_argument('--no-rules', action='store_true', help='클립에서 배운 앞뒤 규칙을 쓰지 않기')
-    args = ap.parse_args(argv)
-
+def prepare_broadcast(args, total=7):
+    """1~5단계: 방송 고르기, 내려받기, 앵커 얼굴, 얼굴 자르기 후보, 자막. 내용 이해 단계(understand_cut.py)도 씁니다."""
     config = pg.load_config(args.config if Path(args.config).exists() else None)
     root = pg.data_root(config)
-    say(f'[1/7] 방송 고르기 (자료 폴더: {root})')
+    say(f'[1/{total}] 방송 고르기 (자료 폴더: {root})')
     catalog = step_catalog(config, root, args.program)
     if args.video:
         video = next((v for v in catalog['videos'] if v['video_id'] == args.video), None)
@@ -935,16 +921,16 @@ def main(argv=None):
     out = root / 'one_test' / video['video_id']
     out.mkdir(parents=True, exist_ok=True)
 
-    say('[2/7] 방송과 클립 내려받기')
+    say(f'[2/{total}] 방송과 클립 내려받기')
     catalog = step_download(config, root, catalog, video, clips)
     video = next(v for v in catalog['videos'] if v['video_id'] == video['video_id'])
     if not video.get('local_media'):
         raise SystemExit('[실패] 방송 영상을 받지 못했습니다. 위의 yt-dlp 오류를 보세요.')
 
-    say('[3/7] 앵커 얼굴 찾기')
+    say(f'[3/{total}] 앵커 얼굴 찾기')
     faces, anchors, label_of, recomputed = step_faces(config, root, video, out)
 
-    say('[4/7] 앵커 얼굴로 자르기 후보 만들기')
+    say(f'[4/{total}] 앵커 얼굴로 자르기 후보 만들기')
     import segment_broadcast as sb
 
     seg_path = out / 'segments_faces.json'
@@ -960,9 +946,38 @@ def main(argv=None):
     segments = seg_doc['segments']
     say(f'  후보 기사 {len(segments)}개')
 
-    say('[5/7] 자막(STT) 준비')
+    say(f'[5/{total}] 자막(STT) 준비')
     tr = step_transcript(config, video, out, args.stt, args.whisper_model)
     say(f'  자막: {tr["source"]} ({len(tr["segments"])}줄)')
+
+    return config, root, catalog, video, out, seg_doc, tr
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument('--config', default=str(HERE / 'config.json'))
+    ap.add_argument('--video', help='전체 방송 영상 ID (안 쓰면 자동으로 고름)')
+    ap.add_argument(
+        '--program', default='8news', help='자동으로 고를 방송 (8news 또는 morningwide)'
+    )
+    ap.add_argument(
+        '--stt',
+        choices=['auto', 'subtitle', 'whisper'],
+        default='auto',
+        help='auto=유튜브 자막 먼저, 없으면 faster-whisper',
+    )
+    ap.add_argument('--whisper-model', default='small')
+    ap.add_argument('--no-llm', action='store_true', help='LLM 없이 얼굴 규칙만')
+    ap.add_argument('--profile', help='remote_llm 프로필 (qwen 또는 nemotron)')
+    ap.add_argument('--timeout', type=float)
+    ap.add_argument('--mp4', action='store_true', help='기사별 MP4도 만들기')
+    ap.add_argument('--no-rules', action='store_true', help='클립에서 배운 앞뒤 규칙을 쓰지 않기')
+    args = ap.parse_args(argv)
+
+    config, root, catalog, video, out, seg_doc, tr = prepare_broadcast(args, total=7)
+    segments = seg_doc['segments']
 
     face_items = segments_as_items(segments)
     llm_label = None

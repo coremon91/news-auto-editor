@@ -1,0 +1,12 @@
+{
+  "title": "③ 내용 이해로 자르기 (2단계)",
+  "description": "방송을 '시간표 글'(말 + 화면 설명)로 바꾸고, LLM이 구간마다 새 기사 / 같은 기사 / 필러 / 빼기를 판단합니다. 비슷한 과거 사례도 같이 봅니다. 자신 없는 곳은 결과 폴더의 review.csv 에 ★로 표시되고, '고친판단' 칸을 채워 다시 돌리면 그대로 쓰고 다음부터 배웁니다. 결과는 오른쪽 '결과 보기'의 [2단계 표 보기].",
+  "button": "내용 이해로 자르기 시작",
+  "script": "playlist_gold/understand_cut.py",
+  "args": ["run"],
+  "fields": [
+    {"name": "video", "label": "방송 영상 ID (비우면 클립 많은 최근 8뉴스)", "type": "text", "flag": "--video", "placeholder": "예: SpML_ALR200"},
+    {"name": "no_vision", "label": "화면 설명 끄기 (빠르게, 말과 앵커 얼굴만 봄)", "type": "checkbox", "flag": "--no-vision"},
+    {"name": "mp4", "label": "기사별 MP4도 만들기", "type": "checkbox", "flag": "--mp4"}
+  ]
+}

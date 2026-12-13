@@ -108,7 +108,7 @@ class ToolTests(unittest.TestCase):
 class RealToolFilesTests(unittest.TestCase):
     def test_shipped_tool_buttons_point_to_real_scripts(self):
         tools = {t['id']: t for t in app.load_tools()}
-        self.assertEqual(set(tools), {'clip_download', 'head_tail'})
+        self.assertEqual(set(tools), {'clip_download', 'head_tail', 'understand_cut', 'filler_add'})
         for t in tools.values():
             self.assertNotIn('error', t)
         cmd = app.tool_command(tools['head_tail'], {'limit': '50', 'force': True})
@@ -116,6 +116,9 @@ class RealToolFilesTests(unittest.TestCase):
         self.assertEqual(cmd[3:], ['all', '--limit', '50', '--force'])
         cmd = app.tool_command(tools['clip_download'], {'limit': '100'})
         self.assertEqual(cmd[3:], ['download', '--roles', 'clip', '--limit', '100'])
+        cmd = app.tool_command(tools['understand_cut'], {'video': 'SpML_ALR200', 'no_vision': True})
+        self.assertTrue(cmd[2].endswith('understand_cut.py'))
+        self.assertEqual(cmd[3:], ['run', '--video', 'SpML_ALR200', '--no-vision'])
 
 
 class ServerTests(unittest.TestCase):

@@ -279,6 +279,8 @@ def list_results():
                 'report': (d / 'report.md').is_file(),
                 'mp4_count': len(list(mp4.glob('*.mp4'))) if mp4.is_dir() else 0,
                 'anchors': [n for n in ('anchor_A.jpg', 'anchor_B.jpg') if (d / n).is_file()],
+                'understand': (d / 'understand' / 'report.md').is_file(),
+                'understand_mp4': len(list((d / 'understand' / 'mp4').glob('*.mp4'))),
             })
     runs.sort(key=lambda r: r['modified'], reverse=True)
     rules = base.parent / 'rules' / 'clip_rules.md' if base else None
@@ -296,7 +298,12 @@ def result_path(run_id, name):
         return None
     d = base / run_id
     allowed = {'folder': d, 'mp4': d / 'mp4', 'report.md': d / 'report.md', 'report.csv': d / 'report.csv',
-               'anchor_A.jpg': d / 'anchor_A.jpg', 'anchor_B.jpg': d / 'anchor_B.jpg'}
+               'anchor_A.jpg': d / 'anchor_A.jpg', 'anchor_B.jpg': d / 'anchor_B.jpg',
+               # 2단계 (understand_cut.py)
+               'understand/report.md': d / 'understand' / 'report.md',
+               'understand/review.csv': d / 'understand' / 'review.csv',
+               'understand/timeline.txt': d / 'understand' / 'timeline.txt',
+               'understand/mp4': d / 'understand' / 'mp4'}
     return allowed.get(name)
 
 

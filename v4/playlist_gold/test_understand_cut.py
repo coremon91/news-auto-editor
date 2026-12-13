@@ -1,0 +1,289 @@
+# -*- coding: utf-8 -*-
+"""Offline tests for understand_cut.py (no video, no LLM server)."""
+
+from __future__ import annotations
+
+import csv
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import cut_one_broadcast as co  # noqa: E402
+import understand_cut as uc  # noqa: E402
+
+P = dict(uc.DEFAULTS)
+
+TRANSCRIPT = [
+    {'start_sec': 1.0, 'end_sec': 5.0, 'text': '안녕하십니까 8뉴스입니다'},
+    {'start_sec': 10.0, 'end_sec': 14.0, 'text': '광주시가 내년 예산을 발표했습니다'},
+    {'start_sec': 20.0, 'end_sec': 60.0, 'text': '시민들은 반기고 있습니다'},
+    {'start_sec': 61.0, 'end_sec': 63.0, 'text': 'KBC 홍길동입니다'},
+    {'start_sec': 66.0, 'end_sec': 70.0, 'text': '다음 소식입니다 전남 폭우 피해'},
+    {'start_sec': 100.0, 'end_sec': 110.0, 'text': '피해 복구가 한창입니다'},
+]
+SILENCES = [(5.0, 9.5), (63.0, 65.5), (110.0, 111.0)]
+SEG_DOC = {
+    'segments': [
+        {'segment_id': 'seg_01', 'start_sec': 9.5, 'end_sec': 65.5},
+        {'segment_id': 'seg_02', 'start_sec': 65.6, 'end_sec': 120.0},
+    ],
+    'closing': None,
+    'anchor_intervals': [
+        {'anchor': 'anchor', 'start_sec': 9.0, 'end_sec': 19.0},
+        {'anchor': 'anchor', 'start_sec': 65.0, 'end_sec': 75.0},
+    ],
+}
+
+
+def test_no_talk_spans_finds_music_without_words():
+    spans = uc.no_talk_spans(SILENCES, TRANSCRIPT, 120.0, 6.0)
+    assert (70.0, 100.0) in spans          # 소리는 있는데 말이 없는 30초
+    assert all(b - a >= 6.0 for a, b in spans)
+
+
+def test_candidates_merge_close_sources_and_keep_face_time():
+    no_talk = uc.no_talk_spans(SILENCES, TRANSCRIPT, 120.0, 6.0)
+    cands = uc.gather_candidates(SEG_DOC, SILENCES, TRANSCRIPT, [], no_talk, 120.0, P, co.SIGNOFF)
+    times = [c['time_sec'] for c in cands]
+    assert times[0] == 0.0
+    assert 9.5 in times                    # 얼굴 + 무음 끝이 겹치면 얼굴 시각
+    second = next(c for c in cands if 60 < c['time_sec'] < 70)
+    assert second['time_sec'] == 65.6      # 얼굴 후보가 무음·끝인사보다 우선
+    assert {'face', 'pause', 'signoff'} <= set(second['sources'])
+    assert any(c['time_sec'] == 100.0 and 'no_talk' in c['sources'] for c in cands)
+
+
+def test_spans_flags():
+    cands = [{'time_sec': 0.0, 'sources': ['start']}, {'time_sec': 9.5, 'sources': ['face']},
+             {'time_sec': 70.0, 'sources': ['no_talk']}]
+    spans = uc.make_spans(cands, 100.0, SEG_DOC['anchor_intervals'],
+                          [{'name': '예고', 'start_sec': 70.0, 'end_sec': 100.0}], [(70.0, 100.0)])
+    assert spans[1]['flags'] == ['anchor_at_start']
+    assert 'known_filler' in spans[2]['flags'] and 'mostly_no_talk' in spans[2]['flags']
+    assert spans[2]['filler_name'] == '예고'
+    assert spans[-1]['end_sec'] == 100.0
+
+
+def test_timeline_render_relative_times():
+    frames = [{'time_sec': 9.0, 'scene': '앵커 스튜디오', 'caption': '광주시 예산'},
+              {'time_sec': 12.0, 'scene': '앵커 스튜디오', 'caption': '광주시 예산'},
+              {'time_sec': 21.0, 'scene': '기자 현장', 'caption': ''}]
+    rows = uc.build_timeline(TRANSCRIPT, frames, SEG_DOC['anchor_intervals'], [], [], SILENCES)
+    assert sum(r['kind'] == 'screen' for r in rows) == 2   # 같은 화면 설명은 한 번만
+    text = uc.render_timeline(rows, 9.5, 30.0, 9.5)
+    assert '+0.5초] 말: "광주시가 내년 예산을 발표했습니다"' in text
+    assert "자막 '광주시 예산'" in text
+    assert '안녕하십니까' not in text
+    span = {'start_sec': 9.5, 'end_sec': 300.0}
+    before, inside = uc.span_views(rows, span, P)
+    assert '안녕하십니까' in before and '생략' in inside
+
+
+def test_parse_answer():
+    a = uc.parse_answer('```json\n{"decision": "새기사", "confidence": 1.7, "title": "광주시 예산"}\n```')
+    assert a['decision'] == 'new_item' and a['confidence'] == 1.0 and a['title'] == '광주시 예산'
+    bad = uc.parse_answer('모르겠습니다')
+    assert bad['decision'] is None and bad['confidence'] == 0.0
+
+
+def test_assemble_handles_fillers_and_skip():
+    spans = [{'span_id': f's{i}', 'start_sec': i * 10.0, 'end_sec': i * 10.0 + 10} for i in range(7)]
+    decs = [
+        {'decision': 'skip', 'confidence': 0.9},                       # 오프닝
+        {'decision': 'new_item', 'confidence': 0.9, 'title': 'A'},
+        {'decision': 'filler', 'confidence': 0.8},                     # 기사 중간 필러
+        {'decision': 'same_item', 'confidence': 0.4},
+        {'decision': 'filler', 'confidence': 0.9},                     # 기사 사이 필러 -> 뺌
+        {'decision': 'new_item', 'confidence': 0.9, 'title': 'B', 'exception': 'no_anchor_intro'},
+        {'decision': 'skip', 'confidence': 0.9},                       # 끝인사
+    ]
+    items = uc.assemble(spans, decs, 0.6)
+    assert [(i['start_sec'], i['end_sec']) for i in items] == [(10.0, 40.0), (50.0, 60.0)]
+    assert items[0]['spans'] == ['s1', 's2', 's3']
+    assert items[0]['exceptions'] == ['mid_item_filler']
+    assert items[0]['needs_review'] and items[0]['confidence'] == 0.4
+    assert items[1]['exceptions'] == ['no_anchor_intro'] and not items[1]['needs_review']
+
+
+def test_assemble_failed_answer_becomes_new_item_for_review():
+    spans = [{'span_id': 'a', 'start_sec': 0, 'end_sec': 5}, {'span_id': 'b', 'start_sec': 5, 'end_sec': 9}]
+    items = uc.assemble(spans, [{'decision': 'same_item', 'confidence': 0.9},
+                                {'decision': None, 'confidence': 0.0}], 0.6)
+    assert len(items) == 2 and items[1]['needs_review']
+
+
+def case(cid, decision, text, tags=(), asset='x', source='clip_match'):
+    return {'case_id': cid, 'asset_id': asset, 'decision': decision, 'tags': list(tags), 'flags': [],
+            'before_text': '', 'span_text': text, 'source': source}
+
+
+def test_similar_cases_mix_and_exclude_same_broadcast():
+    cases = [
+        case('1', 'new_item', '광주시 예산 발표 앵커 소개'),
+        case('2', 'new_item', '광주시 예산 소식', asset='me'),
+        case('3', 'same_item', '시민 인터뷰 현장'),
+        case('4', 'new_item', '리포트로 바로 시작 광주', tags=['no_anchor_intro']),
+        case('5', 'same_item', '전혀 다른 날씨'),
+    ]
+    q = {'before_text': '', 'span_text': '광주시 예산', 'flags': []}
+    got = uc.similar_cases(q, cases, k=3, exclude_asset='me')
+    ids = [c['case_id'] for c in got]
+    assert '2' not in ids
+    assert {'new_item', 'same_item'} <= {c['decision'] for c in got}
+    assert '4' in ids                              # 예외 사례도 섞임
+
+
+def test_case_library_roundtrip_and_review_wins(tmp_path):
+    path = tmp_path / 'cases.jsonl'
+    span = {'start_sec': 12.0, 'end_sec': 40.0, 'flags': []}
+    a = uc.make_case('v1', span, 'same_item', 'before', 'inside', 'clip_match')
+    b = uc.make_case('v1', span, 'new_item', 'before', 'inside', 'review', tags=uc.tags_for(span, 'new_item'))
+    assert uc.add_cases(path, [a]) == 1
+    assert uc.add_cases(path, [a]) == 0            # 같은 것은 두 번 안 넣음
+    assert uc.add_cases(path, [b]) == 1
+    cases = uc.load_cases(path)
+    assert len(cases) == 1 and cases[0]['decision'] == 'new_item'
+    assert cases[0]['tags'] == ['no_anchor_intro']
+
+
+def test_label_from_clips():
+    matches = [{'start_sec': 10.0, 'end_sec': 60.0, 'body_start_sec': 20.0, 'body_end_sec': 58.0,
+                'intro_matched': True},
+               {'start_sec': 100.0, 'end_sec': 150.0, 'body_start_sec': 110.0, 'body_end_sec': 148.0,
+                'intro_matched': False}]
+    assert uc.label_from_clips({'start_sec': 11.0}, matches, 2.5) == 'new_item'
+    assert uc.label_from_clips({'start_sec': 30.0}, matches, 2.5) == 'same_item'
+    assert uc.label_from_clips({'start_sec': 105.0}, matches, 2.5) is None   # 다른 앵커 버전 소개 부분
+    assert uc.label_from_clips({'start_sec': 120.0}, matches, 2.5) == 'same_item'
+    assert uc.label_from_clips({'start_sec': 80.0}, matches, 2.5) is None
+
+
+def test_review_csv_roundtrip(tmp_path):
+    path = tmp_path / 'review.csv'
+    spans = [{'span_id': 'sp_001', 'start_sec': 0.0, 'end_sec': 9.5},
+             {'span_id': 'sp_002', 'start_sec': 9.5, 'end_sec': 65.6}]
+    decs = [{'decision': 'skip', 'confidence': 0.3}, {'decision': 'new_item', 'confidence': 0.9, 'title': '예산'}]
+    rows = uc.build_timeline(TRANSCRIPT, [], [], [], [], [])
+    uc.write_review(path, spans, decs, 0.6, rows)
+    with path.open(encoding='utf-8-sig', newline='') as f:
+        table = list(csv.DictReader(f))
+    assert table[0]['확인'] == '★' and table[1]['확인'] == ''
+    table[0]['고친판단'] = '새기사'
+    table[0]['메모'] = '앵커 소개 없이 시작'
+    with path.open('w', encoding='utf-8-sig', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=uc.REVIEW_FIELDS)
+        w.writeheader()
+        w.writerows(table)
+    assert uc.read_review_fixes(path) == {0.0: ('new_item', '앵커 소개 없이 시작')}
+
+
+def test_prompt_contains_examples_and_untrusted_tags():
+    span = {'span_id': 'sp_002', 'start_sec': 9.5, 'end_sec': 65.6, 'sources': ['face', 'pause'],
+            'flags': ['anchor_at_start'], 'anchor_share': 0.2, 'filler_name': None}
+    ex = [case('1', 'new_item', '광주시 예산', tags=['no_anchor_intro'])]
+    text = uc.build_prompt(span, '앞', '안', ex, '')
+    assert '[사례 1]' in text and '앵커 소개 없이 시작' in text
+    assert '<TIMELINE_UNTRUSTED>' in text and '앵커 얼굴 다시 나옴' in text
+
+
+def test_filler_fingerprint_found_again():
+    rng = np.random.default_rng(0)
+    gray = rng.integers(0, 255, size=(200, 8, 9), dtype=np.uint8)
+    filler = rng.integers(0, 255, size=(8, 8, 9), dtype=np.uint8)
+    gray[50:58] = filler
+    gray[150:158] = np.clip(filler.astype(int) + 3, 0, 255).astype(np.uint8)   # 조금 다른 화질
+    hashes = uc.dhash_rows(gray)
+    pattern = uc.dhash_rows(filler)
+    assert uc.busy_enough(pattern)
+    hits = uc.find_filler(hashes, pattern, 10)
+    assert [h[0] for h in hits] == [50.0, 150.0]
+    still = uc.dhash_rows(np.zeros((8, 8, 9), dtype=np.uint8))
+    assert not uc.busy_enough(still)
+
+
+def test_parse_vision():
+    rows = uc.parse_vision('{"frames": [{"i": 2, "scene": "기자 현장", "caption": "폭우"}]}', 3)
+    assert rows[0] == {} and rows[1]['scene'] == '기자 현장' and rows[2] == {}
+    assert uc.parse_vision('엉망', 2) == [{}, {}]
+
+
+def test_run_end_to_end_with_fake_llm(tmp_path, monkeypatch):
+    """작은 가짜 방송(소리 + 화면) + 가짜 LLM 서버로 run 전체를 한 번 돌립니다."""
+    import json
+    import shutil
+    import subprocess
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    import pytest
+
+    if not shutil.which('ffmpeg'):
+        pytest.skip('ffmpeg 없음')
+    media = tmp_path / 'b.mp4'
+    # 0-10s 말(사인파), 10-12s 무음, 12-30s 말, 30-32s 무음, 32-40s 말
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:d=40',
+                    '-f', 'lavfi', '-i', 'sine=f=440:d=40',
+                    '-af', "volume=enable='between(t,10,12)+between(t,30,32)':volume=0",
+                    '-shortest', '-c:v', 'libx264', '-c:a', 'aac', str(media)], check=True)
+    root = tmp_path / 'data'
+    config_path = tmp_path / 'config.json'
+    config_path.write_text(json.dumps({'data_root': str(root)}), encoding='utf-8')
+    video = {'video_id': 'TESTVIDEO01', 'role': 'broadcast', 'broadcast_date': '2026-12-01',
+             'local_media': str(media), 'url': 'x', 'title': '시험 방송'}
+    transcript = [{'start_sec': 1, 'end_sec': 9, 'text': '첫 소식입니다 광주시 예산'},
+                  {'start_sec': 13, 'end_sec': 28, 'text': '시민 반응 KBC 홍길동입니다'},
+                  {'start_sec': 33, 'end_sec': 39, 'text': '다음 소식입니다 날씨'}]
+    seg_doc = {'segments': [{'segment_id': 'seg_01', 'start_sec': 0.5, 'end_sec': 32.0},
+                            {'segment_id': 'seg_02', 'start_sec': 32.0, 'end_sec': 40.0}],
+               'closing': None, 'duration_sec': 40.0,
+               'anchor_intervals': [{'anchor': 'anchor', 'start_sec': 0, 'end_sec': 3},
+                                    {'anchor': 'anchor', 'start_sec': 32, 'end_sec': 35}]}
+
+    def fake_prepare(args, total=7):
+        import pg_common as pg
+        config = pg.load_config(str(config_path))
+        out = root / 'one_test' / video['video_id']
+        out.mkdir(parents=True, exist_ok=True)
+        return config, root, {'videos': [video]}, video, out, seg_doc, {'source': 'test', 'segments': transcript}
+
+    monkeypatch.setattr(co, 'prepare_broadcast', fake_prepare)
+    asked = []
+
+    class Fake(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            content = body['messages'][-1]['content']
+            if isinstance(content, list):  # 화면 설명
+                n = sum(c['type'] == 'image_url' for c in content)
+                frame = {'scene': '앵커 스튜디오', 'caption': '광주', 'note': ''}
+                ans = {'frames': [{'i': i + 1, **frame} for i in range(n)]}
+            else:
+                asked.append(content)
+                ans = {'decision': 'new_item' if '다음 소식' in content.split('이번 구간 시간표')[1] else 'same_item',
+                       'confidence': 0.9, 'title': '기사', 'exception': '', 'reason': 't'}
+            data = json.dumps({'choices': [{'message': {'content': json.dumps(ans, ensure_ascii=False)}}]}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = HTTPServer(('127.0.0.1', 0), Fake)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv('LLM_BASE_URL', f'http://127.0.0.1:{server.server_port}')
+    monkeypatch.setenv('LLM_API_KEY', '')
+    try:
+        uc.main(['--config', str(config_path), 'run', '--video', 'TESTVIDEO01', '--no-rules'])
+    finally:
+        server.shutdown()
+    out = root / 'one_test' / 'TESTVIDEO01' / 'understand'
+    items = json.loads((out / 'items.json').read_text(encoding='utf-8'))['items']
+    assert [round(i['start_sec']) for i in items] == [0, 32]
+    assert (out / 'review.csv').exists() and (out / 'timeline.txt').exists()
+    assert "자막 '광주'" in (out / 'timeline.txt').read_text(encoding='utf-8')
+    assert asked and '<TIMELINE_UNTRUSTED>' in asked[0]

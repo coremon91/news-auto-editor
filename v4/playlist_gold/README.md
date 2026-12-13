@@ -164,6 +164,38 @@ python cut_one_broadcast.py --profile nemotron   # 다른 LLM 프로필
 - 이미 끝난 단계는 건너뜁니다. 단계를 다시 하려면 결과 폴더의 해당 파일(`transcript.json`, `segments_faces.json`,
   `llm_*\`, `matches.json`)을 지우세요.
 
+## 2단계: 내용 이해로 자르기 (`understand_cut.py`)
+
+1단계(얼굴·무음·엔딩 화면)는 "끊을 수 있는 자리 후보"만 넉넉하게 찾고, "여기부터 저기까지가 한 기사"는
+2단계가 **내용을 읽고** 정합니다. LLM은 영상을 통째로 못 보니까, 방송을 LLM이 읽을 수 있는 **시간표 글**로 바꿔 줍니다.
+
+```powershell
+python understand_cut.py run --video SpML_ALR200          # 방송 한 편 (1~5단계는 cut_one_broadcast.py 와 같은 것을 재사용)
+python understand_cut.py run --video SpML_ALR200 --mp4    # 기사별 MP4까지 (공통 엔딩 화면 포함)
+python understand_cut.py run --no-vision                  # 화면 설명 없이 빠르게 (말 + 앵커 얼굴만)
+python understand_cut.py filler-add --video SpML_ALR200 --start 612 --end 627 --name 날씨예고
+python understand_cut.py cases                            # 사례집에 모인 사례 수
+```
+
+| 단계 | 하는 일 |
+|---|---|
+| 6 후보 | 앵커 얼굴이 다시 나온 곳 + 1.2초 이상 무음 끝 + 기자 끝인사("KBC 000입니다") 뒤 + 알려진 필러·말 없는 구간 앞뒤. 4초 안의 후보는 하나로 |
+| 7 화면 설명 | 3초마다 화면을 찍어 8장씩 Nemotron VL(`--vision-profile`, 기본 `nemotron`)에 보내 "앵커 스튜디오 / 기자 현장 / 인터뷰 / 예고·로고 …" + 화면 자막 글 |
+| 8 시간표 글 | 말(자막) + 화면 설명 + 앵커 얼굴 + 필러 + "말 없이 소리만" + 무음을 시각 순서로 → `timeline.txt` |
+| 9 LLM 판단 | 후보 사이 구간마다 `new_item` / `same_item` / `filler` / `skip` + 확신(0~1) + 제목 + 예외 이름. 사례집에서 비슷한 사례 4개(새 기사·같은 기사 한 개씩은 꼭, 예외 사례 최대 2개)를 같이 보여 줍니다 |
+| 10 묶기 | 같은 기사는 앞 기사에 붙이고, 필러 뒤에 같은 기사가 이어지면 필러도 그 기사 안에, 기사 사이 필러와 `skip`은 뺍니다. 그다음 `clip_rules.json` 규칙(앞 무음, 끝 무음)으로 앞뒤를 코드가 정확히 맞춥니다 |
+| 11 사람 확인 | 확신 0.6 미만은 `review.csv` 에 ★. "고친판단" 칸에 `새기사/같은기사/필러/빼기` 를 적고 다시 돌리면 LLM 답 대신 그대로 쓰고, 사례집에 `review` 사례로 저장 |
+| 12 학습용 | 그날 유튜브 클립이 있으면 1단계와 2단계 각각 클립과 몇 초 차이 나는지 비교하고, 클립 위치로 정답을 아는 구간을 사례집에 넣습니다 (예외 이름표 자동: 앵커 소개 없이 시작 / 기사 중간 필러 / 기사 중간 앵커 화면) |
+
+- 실제 사용(정답 클립 없음)에서는 12단계가 없습니다. 클립은 사례와 앞뒤 규칙을 배우는 데만 씁니다.
+- 같은 방송에서 뽑은 사례는 그 방송을 자를 때 예시로 쓰지 않습니다 (정답을 미리 보는 셈이라서).
+- 필러: 1초마다 화면 지문(64점)을 만들어 두고, 등록한 필러와 평균 10점 이하로 다르면 같은 필러로 봅니다.
+  검은 화면처럼 거의 안 바뀌는 구간은 등록을 거절합니다.
+- 결과 `<data_root>\one_test\<방송ID>\understand\`: `report.md`, `review.csv`, `items.json`, `timeline.txt`,
+  `timeline.json`, `vision_*.json`(화면 설명 캐시), `llm_*\`(구간별 질문·답), `mp4\`.
+  사례집 `<data_root>\cases\cases.jsonl`, 필러 `<data_root>\fillers\*.json`.
+- 설정은 `config.json` 의 `"understand": {...}` 로 바꿉니다 (기본값은 `understand_cut.py` 의 `DEFAULTS`).
+
 ## ② 클립과 비교 (`match_clips.py` → `verify_cuts.py`)
 
 클립 음성을 같은 날짜(±1일) **모든** 전체본에서 찾습니다. 찾은 위치마다:
