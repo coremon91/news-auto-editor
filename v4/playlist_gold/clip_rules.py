@@ -9,9 +9,14 @@ r"""유튜브 기사 클립에서 "앞뒤를 어떻게 자르는지" 규칙을 �
 올리므로 그때는 비교할 클립이 없습니다. 그래서 여기서 배운 숫자만으로 앞뒤를 다듬습니다
 (cut_one_broadcast.py가 clip_rules.json이 있으면 자동으로 씁니다).
 
-클립마다 재는 것 (FFmpeg silencedetect + blackdetect 한 번, 자막은 받아 둔 .vtt):
-  head_silence_sec   첫 화면부터 첫 소리까지 (앞 무음 길이)
-  tail_silence_sec   마지막 소리부터 클립 끝까지 (끝 무음 길이)
+완성된 클립 끝에는 모든 클립에 똑같이 붙는 엔딩 화면이 있습니다(앞에 붙는 화면이 있을 수도 있음).
+이 화면은 방송에서 잘라 온 부분이 아니므로, 먼저 클립들의 끝(앞)을 서로 맞대서 공통 화면을 찾고
+그 길이만큼 빼고 잽니다. 찾은 화면은 rules/end_card.mp4(head_card.mp4)로 저장해 우리 클립에 붙입니다.
+
+클립마다 재는 것 (공통 화면을 뺀 "본문" 기준, FFmpeg silencedetect + blackdetect, 자막 .vtt):
+  head_card_sec / tail_card_sec   앞/끝에 붙은 공통 화면 길이
+  head_silence_sec   본문 첫 화면부터 첫 소리까지 (앞 무음 길이)
+  tail_silence_sec   마지막 소리부터 본문 끝까지 (끝 무음 길이)
   head_black_sec / tail_black_sec   처음·끝의 검은 화면 길이
   ending             signoff(마지막 20초 안에 "KBC 000입니다") / anchor_or_other
   signoff_to_end_sec 기자 끝인사 자막이 끝난 뒤 클립이 끝나기까지 (자막 시각이라 ±0.5초쯤 흔들림)
@@ -28,9 +33,10 @@ import statistics
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pg_common as pg
 
-SCHEMA_MEASURE = 'kbc.clip-head-tail/1'
+SCHEMA_MEASURE = 'kbc.clip-head-tail/2'
 SCHEMA_RULES = 'kbc.clip-rules/1'
 DEFAULTS = {
     'silence_db': -45.0,  # 이보다 작은 소리는 무음
@@ -39,6 +45,14 @@ DEFAULTS = {
     'black_min_sec': 0.03,
     'signoff_window_sec': 20.0,  # 끝에서 이만큼 안에 기자 끝인사가 있으면 signoff
     'min_samples': 5,  # 규칙을 만들 최소 클립 수
+    'edge_sec': 15.0,  # 공통 화면을 찾을 때 볼 앞/끝 길이
+    'edge_fps': 10,  # 그 구간을 1초에 몇 장 볼지
+    'card_diff': 12.0,  # 화면 차이(0~255 평균)가 이보다 작으면 같은 화면
+    'card_min_sec': 0.3,  # 이보다 짧으면 공통 화면이 아님
+    'card_min_share': 0.6,  # 클립의 이만큼 이상에 있어야 공통 화면
+    # 앞쪽 공통 화면은 기본으로 찾지 않습니다: 같은 앵커·같은 스튜디오 화면이 비슷해서
+    # 앵커 소개 부분을 공통 화면으로 잘못 볼 수 있습니다. 필요하면 config에서 true로.
+    'detect_head_card': False,
 }
 SIGNOFF = re.compile(
     r'(?:KBC|kbc|케이비씨|케이비시)\s*(?:뉴스\s*)?([가-힣]{2,4})\s*(?:기자\s*)?입니다'
@@ -89,22 +103,82 @@ def signoff_end(cues, clip_end, window_sec):
     return found
 
 
-def measure_from(stderr, video_start, video_end, audio_start, cues, params):
+def raw_from(stderr, video_start, video_end, audio_start, cues):
+    """Everything measured once per clip (kept so the card length can change later)."""
     silences, blacks = parse_intervals(stderr, video_end)
     if audio_start > video_start + 0.01:  # audio begins after the picture: that gap is silence too
         silences.append((video_start, audio_start))
-    head_sil, tail_sil = edge_lengths(silences, video_start, video_end)
-    head_black, tail_black = edge_lengths(blacks, video_start, video_end)
-    so = signoff_end(cues, video_end, params['signoff_window_sec'])
     return {
-        'duration_sec': round(video_end - video_start, 3),
+        'video_start': video_start,
+        'video_end': video_end,
+        'silences': [list(x) for x in silences],
+        'blacks': [list(x) for x in blacks],
+        'signoff_cue_ends': [c['end_sec'] for c in cues if SIGNOFF.search(c['text'])],
+    }
+
+
+def measure_raw(raw, params, head_card=0.0, tail_card=0.0):
+    """Head/tail measurements of the clip body, i.e. without the shared head/end screens."""
+    start = raw['video_start'] + head_card
+    end = raw['video_end'] - tail_card
+    silences = [tuple(x) for x in raw['silences']]
+    blacks = [tuple(x) for x in raw['blacks']]
+    head_sil, tail_sil = edge_lengths(silences, start, end)
+    head_black, tail_black = edge_lengths(blacks, start, end)
+    near = [t for t in raw['signoff_cue_ends'] if end - params['signoff_window_sec'] <= t <= end + 0.5]
+    so = max(near) if near else None
+    return {
+        'duration_sec': round(end - start, 3),
+        'head_card_sec': round(head_card, 3),
+        'tail_card_sec': round(tail_card, 3),
         'head_silence_sec': head_sil,
         'tail_silence_sec': tail_sil,
         'head_black_sec': head_black,
         'tail_black_sec': tail_black,
         'ending': 'signoff' if so is not None else 'anchor_or_other',
-        'signoff_to_end_sec': None if so is None else round(video_end - so, 3),
+        'signoff_to_end_sec': None if so is None else round(end - so, 3),
     }
+
+
+def measure_from(stderr, video_start, video_end, audio_start, cues, params):
+    return measure_raw(raw_from(stderr, video_start, video_end, audio_start, cues), params)
+
+
+def card_lengths(seqs, step, params):
+    """Find a screen shared by the clips at one edge.
+
+    seqs: per clip, small gray frames ordered from the edge inward (index 0 = first/last frame).
+    Template[k] = pixel median of every clip's k-th frame from the edge. A clip has the card for
+    as long as its frames stay close to the template. Returns (per-clip seconds, card seconds);
+    card seconds is 0 when fewer than card_min_share of the clips have it."""
+    seqs = [np.asarray(x, dtype=np.float32) for x in seqs if len(x)]
+    if len(seqs) < 3:
+        return [0.0] * len(seqs), 0.0
+    longest = max(len(x) for x in seqs)
+    template = []
+    for k in range(longest):
+        frames = [x[k] for x in seqs if len(x) > k]
+        if len(frames) < 3:
+            break
+        template.append(np.median(np.stack(frames), axis=0))
+    lengths = []
+    for x in seqs:
+        n = min(len(x), len(template))
+        diffs = [float(np.abs(x[k] - template[k]).mean()) for k in range(n)]
+        # the card's own frames differ only by encoding noise; stop where the difference jumps
+        # well above that noise (and never accept a difference above card_diff)
+        limit = min(params['card_diff'], 5 * float(np.median(diffs[:5] or [0])) + 0.5)
+        run = 0
+        for d in diffs:
+            if d >= limit:
+                break
+            run += 1
+        sec = run * step
+        lengths.append(round(sec, 3) if sec >= params['card_min_sec'] else 0.0)
+    have = [v for v in lengths if v > 0]
+    if len(have) < params['card_min_share'] * len(lengths):
+        return [0.0] * len(lengths), 0.0
+    return lengths, round(statistics.median(have), 3)
 
 
 def describe(values):
@@ -122,8 +196,9 @@ def describe(values):
     }
 
 
-def build_rules(rows, min_samples=5):
+def build_rules(rows, min_samples=5, cards=None):
     """Measurements -> rules. Each number is the median of the clips (p25~p75 = usual range)."""
+    cards = cards or {}
     ok = [r for r in rows if r.get('status') == 'ok']
     so = [r for r in ok if r['ending'] == 'signoff']
     other = [r for r in ok if r['ending'] != 'signoff']
@@ -135,6 +210,8 @@ def build_rules(rows, min_samples=5):
         'signoff_to_end_sec': describe([r['signoff_to_end_sec'] for r in so]),
         'head_black_sec': describe([r['head_black_sec'] for r in ok]),
         'tail_black_sec': describe([r['tail_black_sec'] for r in ok]),
+        'head_card_sec': describe([r.get('head_card_sec') or None for r in ok]),
+        'tail_card_sec': describe([r.get('tail_card_sec') or None for r in ok]),
     }
 
     def med(key, fallback=None):
@@ -148,6 +225,10 @@ def build_rules(rows, min_samples=5):
         'tail_silence_signoff_sec': med('tail_silence_signoff_sec', tail_all),
         'tail_silence_other_sec': med('tail_silence_other_sec', tail_all),
         'signoff_to_end_sec': med('signoff_to_end_sec'),
+        'head_card_sec': (cards.get('head') or {}).get('card_sec') or 0.0,
+        'head_card_file': (cards.get('head') or {}).get('file'),
+        'end_card_sec': (cards.get('tail') or {}).get('card_sec') or 0.0,
+        'end_card_file': (cards.get('tail') or {}).get('file'),
     }
     return {
         'clips_measured': len(ok),
@@ -220,8 +301,12 @@ def render_md(result, params):
         f'- 무음 기준: {params["silence_db"]} dB보다 작은 소리가 {params["silence_min_sec"]}초 넘게 이어지면 무음',
         '- "보통 범위"는 클립 절반이 들어가는 범위(25%~75%)입니다.',
         '',
+        '- 클립 끝(앞)에 모든 클립에 똑같이 붙는 화면은 먼저 빼고 쟀습니다. 아래 값은 그 화면을 뺀 본문 기준입니다.',
+        '',
         '| 무엇 | 가운데 값 | 보통 범위 | 클립 수 |',
         '|---|---|---|---|',
+        line('끝에 붙은 공통 화면(엔딩)', 'tail_card_sec'),
+        line('앞에 붙은 공통 화면', 'head_card_sec'),
         line('앞 무음 (첫 화면 → 첫 소리)', 'head_silence_sec'),
         line('끝 무음 (마지막 소리 → 끝)', 'tail_silence_sec'),
         line('끝 무음 - 기자 끝인사로 끝나는 클립', 'tail_silence_signoff_sec'),
@@ -242,6 +327,14 @@ def render_md(result, params):
             f'- 기사 시작: 첫 소리보다 **{r["head_silence_sec"]}초** 앞에서 자릅니다.',
             f'- 기사 끝: 마지막 소리 뒤 **{r["tail_silence_other_sec"]}초**에서 자릅니다.',
         ]
+        if r.get('end_card_file'):
+            rows.append(
+                f'- 끝에 공통 엔딩 화면 **{r["end_card_sec"]}초**({r["end_card_file"]})를 붙입니다.'
+            )
+        else:
+            rows.append('- 끝에 공통으로 붙은 화면은 찾지 못했습니다.')
+        if r.get('head_card_file'):
+            rows.append(f'- 앞에 공통 화면 **{r["head_card_sec"]}초**({r["head_card_file"]})를 붙입니다.')
         if r.get('signoff_to_end_sec') is not None:
             rows.append(
                 f'- 참고: 기자 끝인사가 있으면 그 자막이 끝나고 약 {r["signoff_to_end_sec"]}초 뒤에 클립이 끝납니다.'
@@ -306,6 +399,32 @@ def clip_cues(video):
     return co.parse_vtt(subs[0].read_text(encoding='utf-8-sig', errors='replace'))
 
 
+def edge_frames(path, params, ffmpeg, video_start, video_end):
+    """Small gray frames of the first and last edge_sec seconds, each ordered from the edge inward."""
+    w, h = 64, 36
+    fps = params['edge_fps']
+    sec = min(params['edge_sec'], (video_end - video_start) / 2)
+
+    def grab(seek):
+        cmd = [pg.find_tool(ffmpeg), '-nostdin', '-v', 'error', '-ss', f'{seek:.3f}', '-i', str(path),
+               '-t', f'{sec:.3f}', '-an', '-vf', f'fps={fps},scale={w}:{h},format=gray',
+               '-f', 'rawvideo', '-']
+        data = np.frombuffer(subprocess.run(cmd, check=True, capture_output=True).stdout, np.uint8)
+        n = data.size // (w * h)
+        return data[: n * w * h].reshape(n, h, w)
+
+    head = grab(0.0)
+    tail = grab(max(0.0, video_end - video_start - sec))[::-1]
+    return head, tail
+
+
+def save_card(path, src, start, length, ffmpeg):
+    cmd = [pg.find_tool(ffmpeg), '-nostdin', '-v', 'error', '-y', '-ss', f'{start:.3f}', '-i', str(src),
+           '-t', f'{length:.3f}', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
+           '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', str(path)]
+    subprocess.run(cmd, check=True)
+
+
 def cmd_measure(config, params, limit=None, force=False):
     root = pg.data_root(config)
     catalog = pg.read_json(root / 'catalog.json')
@@ -313,59 +432,100 @@ def cmd_measure(config, params, limit=None, force=False):
     clips.sort(key=lambda v: v.get('broadcast_date') or '', reverse=True)
     if limit:
         clips = clips[:limit]
-    path = root / 'rules' / 'clip_measurements.json'
+    folder = root / 'rules'
+    path = folder / 'clip_measurements.json'
     old = {}
     if path.exists() and not force:
-        old = {r['video_id']: r for r in pg.read_json(path).get('clips', [])}
-    rows = []
+        doc = pg.read_json(path)
+        if doc.get('schema_version') == SCHEMA_MEASURE:
+            old = {r['video_id']: r for r in doc.get('clips', [])}
+    rows, edges = [], {}
+    say_every = max(1, len(clips) // 20)
+    print(f'클립 {len(clips)}개의 소리와 앞·끝 화면을 잽니다.', flush=True)
     for n, v in enumerate(clips, 1):
-        if v['video_id'] in old and old[v['video_id']].get('status') == 'ok':
-            rows.append(old[v['video_id']])
-            continue
-        row = {'video_id': v['video_id'], 'title': v.get('title'), 'date': v.get('broadcast_date')}
+        row = {'video_id': v['video_id'], 'title': v.get('title'), 'date': v.get('broadcast_date'),
+               'local_media': v['local_media']}
+        npz = folder / 'edges' / f'{v["video_id"]}.npz'
         try:
-            v0, v1, a0 = probe(v['local_media'], config['tools']['ffprobe'])
-            err = run_detect(v['local_media'], params, config['tools']['ffmpeg'])
-            row.update(measure_from(err, v0, v1, a0, clip_cues(v), params), status='ok')
+            prev = old.get(v['video_id'])
+            if prev and prev.get('status') == 'ok' and prev.get('raw') and npz.exists():
+                row['raw'] = prev['raw']
+            else:
+                v0, v1, a0 = probe(v['local_media'], config['tools']['ffprobe'])
+                err = run_detect(v['local_media'], params, config['tools']['ffmpeg'])
+                row['raw'] = raw_from(err, v0, v1, a0, clip_cues(v))
+            if npz.exists():
+                with np.load(npz) as z:
+                    edges[v['video_id']] = (z['head'], z['tail'])
+            else:
+                head, tail = edge_frames(v['local_media'], params, config['tools']['ffmpeg'],
+                                         row['raw']['video_start'], row['raw']['video_end'])
+                npz.parent.mkdir(parents=True, exist_ok=True)
+                np.savez_compressed(npz, head=head, tail=tail)
+                edges[v['video_id']] = (head, tail)
+            row['status'] = 'ok'
         except (subprocess.CalledProcessError, OSError, ValueError) as e:
             row.update(status='error', error=str(e)[:300])
-        rows.append(row)
-        if row['status'] == 'ok':
-            print(
-                f'[{n}/{len(clips)}] {v["video_id"]} 앞 무음 {row["head_silence_sec"]}초, '
-                f'끝 무음 {row["tail_silence_sec"]}초, 끝맺음 {row["ending"]}',
-                flush=True,
-            )
-        else:
             print(f'[{n}/{len(clips)}] {v["video_id"]} 실패: {row["error"]}', flush=True)
-    pg.write_json(
-        path,
-        {
-            'schema_version': SCHEMA_MEASURE,
-            'generated_at': pg.now(),
-            'params': params,
-            'clips': rows,
-        },
-    )
-    print(f'잰 클립 {sum(r["status"] == "ok" for r in rows)}개 -> {path}')
+        rows.append(row)
+        if n % say_every == 0 or n == len(clips):
+            print(f'  {n}/{len(clips)}', flush=True)
+
+    ok = [r for r in rows if r['status'] == 'ok']
+    step = 1.0 / params['edge_fps']
+    if params['detect_head_card']:
+        head_len, head_card = card_lengths([edges[r['video_id']][0] for r in ok], step, params)
+    else:
+        head_len, head_card = [0.0] * len(ok), 0.0
+    tail_len, tail_card = card_lengths([edges[r['video_id']][1] for r in ok], step, params)
+    for r, hl, tl in zip(ok, head_len, tail_len):
+        r.update(measure_raw(r['raw'], params, hl, tl))
+    cards = {}
+    for edge, lengths, card, name in (('head', head_len, head_card, 'head_card.mp4'),
+                                      ('tail', tail_len, tail_card, 'end_card.mp4')):
+        info = {'card_sec': card, 'clips_with_card': sum(x > 0 for x in lengths), 'file': None}
+        if card > 0:
+            # the clip whose card length is closest to the typical one gives the picture
+            best = min((r for r, x in zip(ok, lengths) if x > 0), key=lambda r: abs(
+                (r['head_card_sec'] if edge == 'head' else r['tail_card_sec']) - card))
+            raw = best['raw']
+            start = raw['video_start'] if edge == 'head' else raw['video_end'] - card
+            save_card(folder / name, best['local_media'], start - raw['video_start'], card,
+                      config['tools']['ffmpeg'])
+            info.update(file=name, source_clip=best['video_id'])
+        cards[edge] = info
+        label = '끝' if edge == 'tail' else '앞'
+        if card > 0:
+            print(f'{label}에 붙은 공통 화면: {card}초 (클립 {info["clips_with_card"]}/{len(ok)}개) '
+                  f'-> {folder / name}', flush=True)
+        else:
+            print(f'{label}에 붙은 공통 화면: 없음', flush=True)
+    for r in ok:
+        print(f'  {r["video_id"]} 앞 화면 {r["head_card_sec"]}초, 끝 화면 {r["tail_card_sec"]}초, '
+              f'앞 무음 {r["head_silence_sec"]}초, 끝 무음 {r["tail_silence_sec"]}초, {r["ending"]}')
+    pg.write_json(path, {'schema_version': SCHEMA_MEASURE, 'generated_at': pg.now(),
+                         'params': params, 'cards': cards, 'clips': rows})
+    print(f'잰 클립 {len(ok)}개 -> {path}')
     return rows
 
 
 def cmd_summarize(config, params):
     root = pg.data_root(config)
-    rows = pg.read_json(root / 'rules' / 'clip_measurements.json')['clips']
-    result = build_rules(rows, params['min_samples'])
-    doc = {
+    doc = pg.read_json(root / 'rules' / 'clip_measurements.json')
+    if doc.get('schema_version') != SCHEMA_MEASURE:
+        raise SystemExit('예전 형식의 측정 파일입니다. 먼저 python clip_rules.py measure 를 다시 실행하세요.')
+    result = build_rules(doc['clips'], params['min_samples'], doc.get('cards'))
+    out = {
         'schema_version': SCHEMA_RULES,
         'generated_at': pg.now(),
         'params': params,
         **result,
     }
-    pg.write_json(root / 'rules' / 'clip_rules.json', doc)
+    pg.write_json(root / 'rules' / 'clip_rules.json', out)
     (root / 'rules' / 'clip_rules.md').write_text(render_md(result, params), encoding='utf-8')
     print(render_md(result, params))
     print(f'규칙 파일: {root / "rules" / "clip_rules.json"}')
-    return doc
+    return out
 
 
 def load_rules(config):
