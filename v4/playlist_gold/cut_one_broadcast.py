@@ -624,6 +624,22 @@ def step_faces(config, root, video, out):
     return faces, anchors, label_of, recomputed
 
 
+def whisper_pieces(WhisperModel, name, media):
+    """그래픽카드(CUDA)가 되면 그걸로, 안 되면(드라이버·DLL 없음) CPU로 다시 합니다."""
+    try:
+        model = WhisperModel(name, device='auto', compute_type='default')
+        pieces, _ = model.transcribe(media, language='ko', vad_filter=True)
+        first = next(pieces, None)
+    except (RuntimeError, OSError, ValueError) as e:
+        say(f'  그래픽카드로 음성 인식을 못 해서 CPU로 합니다 ({str(e)[:80]}). 더 오래 걸립니다.')
+        model = WhisperModel(name, device='cpu', compute_type='int8')
+        pieces, _ = model.transcribe(media, language='ko', vad_filter=True)
+        first = next(pieces, None)
+    if first is not None:
+        yield first
+        yield from pieces
+
+
 def step_transcript(config, video, out, mode, whisper_model):
     path = out / 'transcript.json'
     if path.exists():
@@ -643,7 +659,7 @@ def step_transcript(config, video, out, mode, whisper_model):
         except ImportError:
             if mode == 'whisper':
                 raise SystemExit(
-                    '[실패] faster-whisper가 없습니다. 먼저: python -m pip install faster-whisper'
+                    '[실패] faster-whisper가 없습니다. v4 폴더의 install.bat 을 더블클릭해서 설치하세요.'
                 )
             WhisperModel = None
         if WhisperModel is not None:
@@ -651,10 +667,8 @@ def step_transcript(config, video, out, mode, whisper_model):
                 f'  faster-whisper({whisper_model})로 음성을 글자로 바꿉니다. 오래 걸릴 수 있습니다.'
             )
             offset = pg.probe_start_offset(video['local_media'], config['tools']['ffprobe'])
-            model = WhisperModel(whisper_model, device='auto', compute_type='default')
-            pieces, _ = model.transcribe(video['local_media'], language='ko', vad_filter=True)
             segs = []
-            for p in pieces:
+            for p in whisper_pieces(WhisperModel, whisper_model, video['local_media']):
                 segs.append(
                     {
                         'start_sec': round(p.start + offset, 3),

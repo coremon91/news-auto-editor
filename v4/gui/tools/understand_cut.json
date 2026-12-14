@@ -28,15 +28,27 @@
     },
     {
       "name": "stt",
-      "label": "자막 (auto=유튜브 자막 먼저, subtitle=유튜브 자막만, whisper=음성 인식)",
+      "label": "자막 (whisper=소리를 직접 글자로, 정확하지만 느림 / auto=유튜브 자막 먼저 / subtitle=유튜브 자막만)",
       "type": "select",
       "flag": "--stt",
       "options": [
+        "whisper",
         "auto",
-        "subtitle",
-        "whisper"
+        "subtitle"
       ],
-      "default": "auto"
+      "default": "whisper"
+    },
+    {
+      "name": "whisper_model",
+      "label": "whisper 크기 (small=빠름, medium=중간, large-v3-turbo=가장 정확·느림)",
+      "type": "select",
+      "flag": "--whisper-model",
+      "options": [
+        "small",
+        "medium",
+        "large-v3-turbo"
+      ],
+      "default": "small"
     },
     {
       "name": "no_vision",

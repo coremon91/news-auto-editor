@@ -287,3 +287,28 @@ def test_build_rules_caps_long_tail_and_skips_clips_without_card():
         'tail_silence_other_sec': 5.0,
     }
     assert '너무 길게' in cr.render_md(out, cr.DEFAULTS)
+
+
+def test_whisper_falls_back_to_cpu_when_gpu_fails():
+    import cut_one_broadcast as co
+
+    class Piece:
+        def __init__(self, s):
+            self.start, self.end, self.text = s, s + 1, f'말 {s}'
+
+    made = []
+
+    class FakeModel:
+        def __init__(self, name, device, compute_type):
+            made.append(device)
+            self.device = device
+
+        def transcribe(self, media, language, vad_filter):
+            def gen():
+                if self.device != 'cpu':
+                    raise RuntimeError('Library cublas64_12.dll is not found')
+                yield from (Piece(i) for i in range(3))
+            return gen(), None
+
+    pieces = list(co.whisper_pieces(FakeModel, 'small', 'x.mp4'))
+    assert made == ['auto', 'cpu'] and [p.start for p in pieces] == [0, 1, 2]

@@ -5,7 +5,7 @@
 
 ## 쓰는 법
 
-`start_gui.bat` 을 더블클릭하면 버튼 화면이 열립니다. 자세한 쉬운 설명은 [gui/GUIDE_KO.md](gui/GUIDE_KO.md).
+처음 한 번(코드를 새로 받은 뒤에도) `install.bat` 을 더블클릭해서 필요한 패키지(faster-whisper 포함, `requirements.txt`)를 설치합니다. 그다음 `start_gui.bat` 을 더블클릭하면 버튼 화면이 열립니다. 자세한 쉬운 설명은 [gui/GUIDE_KO.md](gui/GUIDE_KO.md).
 
 | 화면 버튼 | 하는 일 | 파일 |
 |---|---|---|

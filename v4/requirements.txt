@@ -1,0 +1,9 @@
+# AUTO_CUT v4 에 필요한 파이썬 패키지 (install.bat 이 설치합니다)
+# Python 3.10 이상 (지금 PC: 3.14). FFmpeg 는 따로 설치 (PATH 또는 config.json 의 tools).
+yt-dlp[default]
+numpy
+opencv-python-headless
+# 음성 인식 (유튜브 자막 대신 소리를 직접 글자로)
+faster-whisper>=1.1
+# 시험용
+pytest
