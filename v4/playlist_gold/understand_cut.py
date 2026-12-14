@@ -13,11 +13,11 @@ r"""2단계: 내용을 이해해서 자르기. 방송을 "시간표 글"로 바�
 
   1~5  방송 고르기, 내려받기, 앵커 얼굴, 얼굴 자르기 후보, 자막          (1단계, 이미 한 것은 건너뜀)
   6    자를 수 있는 자리 후보를 넉넉하게: 앵커 얼굴, 긴 무음, 기자 끝인사, 필러 앞뒤
-  7    화면 설명: 3초마다 화면을 찍어 Nemotron VL이 "앵커 스튜디오 / 현장 / 인터뷰 / 자막 글" 설명
+  7    화면 설명: 자르기 후보 앞뒤 6초만 2초마다 찍어 Nemotron VL이 "앵커 스튜디오 / 현장 / 인터뷰 / 자막 글" 설명
   8    시간표 글: 말 + 화면 설명 + 앵커 얼굴 + 필러 + 무음을 시각 순서로 합침 (timeline.txt)
   9    LLM 판단: 후보 사이 구간마다 "새 기사 / 같은 기사 / 필러 / 빼기" + 확신(0~1)
        비슷한 과거 사례(예외 포함)를 사례집에서 찾아 예시로 같이 보여 줌
-  10   기사 묶기 + 경계를 화면이 바뀌는 프레임에 맞춤 (앞 기사 끝 = 다음 기사 시작, 겹치지 않음)
+  10   기사 묶기 + 경계 자르기: 말과 말 사이 틈(Silero VAD) 안에서 화면 전환(TransNet V2) 프레임 (boundary_tools.py)
   11   확신 낮은 곳은 review.csv에 ★ 표시. "고친판단" 칸을 채우고 다시 돌리면 그대로 쓰고 사례집에 저장
   12   (학습 때만) 유튜브 클립과 비교 + 이 방송에서 사례를 뽑아 사례집에 추가
 
@@ -65,7 +65,8 @@ DEFAULTS = {
     'pause_candidate_sec': 1.2,   # 이만큼 긴 무음 끝 = 자르기 후보
     'merge_candidates_sec': 4.0,  # 이보다 가까운 후보는 하나로
     'no_talk_min_sec': 6.0,       # 소리는 나는데 말이 이만큼 없으면 "말 없음(음악/화면)"
-    'frame_every_sec': 3.0,       # 화면 설명 간격
+    'vision_around_sec': 6.0,     # 화면 설명: 자르기 후보 앞뒤 이만큼만 (방송 전체를 3초마다 하지 않음)
+    'vision_step_sec': 2.0,       # 그 안에서 이 간격으로 한 장씩
     'frames_per_request': 8,      # 화면 설명 한 번에 보낼 그림 수
     'frame_width': 512,
     'before_sec': 30.0,           # 판단할 때 볼 앞 시간표 길이
@@ -76,9 +77,6 @@ DEFAULTS = {
     'filler_hash_bits': 10,       # 필러 지문 1장당 다른 점 허용 (64점 중)
     'filler_min_sec': 3,
     'case_match_sec': 2.5,        # 클립 시작과 이만큼 안이면 "여기서 새 기사"
-    'shot_search_before_sec': 1.5,  # 경계를 화면 전환에 맞출 때 앞쪽으로 찾는 길이 (얼굴은 1초 간격이라 최대 1초 늦음)
-    'shot_search_after_sec': 0.3,   # 뒤쪽으로 찾는 길이
-    'shot_min_ratio': 2.5,          # 화면 전환이 평소 흔들림보다 이만큼 커야 전환으로 봄
 }
 SOURCE_RANK = {'start': 0, 'face': 0, 'face_closing': 1, 'filler': 1, 'no_talk': 2, 'signoff': 2, 'pause': 3}
 
@@ -527,69 +525,11 @@ def assemble(spans, decisions, review_below):
     return out
 
 
-# ================================================================ 4-1. 경계를 프레임에 맞추기
-def boundary_plan(items, spans, snapped_faces, silences, params):
-    """기사 경계마다 "어디서 화면 전환을 찾을지" 정합니다 (ffmpeg 없이 시험 가능).
-
-    앞 기사의 끝 = 다음 기사의 시작인 곳은 경계 하나로 봅니다 (둘이 늘 같은 프레임에서 갈라지게).
-    얼굴 후보로 이미 화면 전환에 맞춘 곳(snapped_faces)은 그 바로 앞뒤만 다시 확인합니다.
-    무음 끝·끝인사 후보는 "다음 소리가 시작하는 곳"이라 화면은 그보다 먼저 바뀌어 있을 수 있어서,
-    그 앞 무음 안에서 찾습니다 (무음 안이면 말이 잘리지 않음).
-    돌려줌: [{time_sec, lo, hi, how}] (how = keep | search)"""
-    by_start = {round(sp['start_sec'], 3): sp for sp in spans}
-    times = sorted({round(t, 3) for it in items for t in (it['start_sec'], it['end_sec'])})
-    last = round(spans[-1]['end_sec'], 3) if spans else 0.0
-    plan = []
-    for t in times:
-        sp = by_start.get(t)
-        sources = set(sp['sources']) if sp else set()
-        if t <= 0 or t >= last or 'start' in sources:
-            plan.append({'time_sec': t, 'lo': t, 'hi': t, 'how': 'keep'})
-            continue
-        gap = talk_started_before(t, silences)
-        if gap:
-            # 경계가 이미 시작된 말 한가운데: 다음 기사 앵커의 첫마디가 앞 기사 끝에 들어감.
-            # 그 말이 시작하기 전 무음 안에서 화면 전환을 찾습니다.
-            a, b = gap
-            plan.append({'time_sec': t, 'lo': round(max(a, b - 2.0), 3), 'hi': round(b + 0.1, 3), 'how': 'search',
-                         'before_talk': b})
-            continue
-        if t in snapped_faces:
-            # 이미 화면 전환에 맞춘 얼굴 후보도 한 번 더 확인 (예전 코드로 찾은 것은 1프레임 늦음)
-            plan.append({'time_sec': t, 'lo': round(max(0.0, t - 0.5), 3), 'hi': round(t + 0.3, 3), 'how': 'search'})
-            continue
-        lo = t - params['shot_search_before_sec']
-        hi = t + params['shot_search_after_sec']
-        quiet = [(a, b) for a, b in silences if a - 0.3 <= t <= b + 0.3]
-        if quiet and not (sources & {'face', 'face_closing'}):
-            a, _ = max(quiet)
-            lo = max(min(lo, a), t - 3.0)  # 무음 시작까지 (최대 3초)
-        plan.append({'time_sec': t, 'lo': round(max(0.0, lo), 3), 'hi': round(hi, 3), 'how': 'search'})
-    return plan
-
-
-def talk_started_before(t, silences, min_gap=0.3, look_back=6.0):
-    """t가 말(소리) 한가운데이고 그 말이 t 조금 전에 시작했으면 그 앞 무음 (a, b)를 돌려줌.
-    말 사이 짧은 숨(min_gap 미만)은 무음으로 치지 않습니다. 아니면 None."""
-    if any(a - 0.05 <= t <= b + 0.05 for a, b in silences):
-        return None  # t가 무음 속 = 말을 자르지 않음
-    before = [(a, b) for a, b in silences if b <= t and b - a >= min_gap]
-    if not before:
-        return None
-    a, b = max(before, key=lambda x: x[1])
-    if 0.15 < t - b <= look_back:
-        return (a, b)
-    return None
-
-
-def quiet_middle(t, lo, hi, silences):
-    """화면 전환을 못 찾았을 때: 창 안의 무음 가운데 (말을 자르지 않는 곳). 없으면 t 그대로."""
-    best = None
-    for a, b in silences:
-        a2, b2 = max(a, lo), min(b, hi)
-        if b2 - a2 > 0.05 and (best is None or b2 - a2 > best[1] - best[0]):
-            best = (a2, b2)
-    return round((best[0] + best[1]) / 2, 3) if best else t
+# ================================================================ 4-1. 경계를 정확히 자르기 (말소리 틈 + 화면 전환)
+def boundary_times(items, duration):
+    """자를 경계 시각들 (방송 처음·끝 제외). 앞 기사 끝 = 다음 기사 시작이면 하나로."""
+    return sorted({round(t, 3) for it in items for t in (it['start_sec'], it['end_sec'])
+                   if 0 < t < duration - 0.01})
 
 
 def apply_boundaries(items, moved):
@@ -605,43 +545,35 @@ def apply_boundaries(items, moved):
     return out
 
 
-def snap_items_to_frames(config, video, items, spans, seg_doc, silences, params):
-    """기사 시작·끝을 실제 화면이 바뀌는 프레임에 맞춥니다."""
-    import segment_broadcast as sb
-    fps = float(seg_doc.get('fps') or config['match']['video_fps'])
-    snapped_faces = {round(sg['start_sec'], 3) for sg in seg_doc.get('segments', []) if sg.get('cut_score') is not None}
-    moved, how, counts = {}, {}, {'keep': 0, 'shot': 0, 'quiet': 0, 'none': 0}
-    for p in boundary_plan(items, spans, snapped_faces, silences, params):
-        t = p['time_sec']
-        if p['how'] == 'keep':
-            counts['keep'] += 1
-            continue
-        found = None
+def cut_items(config, video, items, out_b, silences, duration):
+    """기사 경계마다: 말과 말 사이 틈(Silero VAD)을 찾고, 그 틈 안에서 화면이 바뀌는 프레임(TransNet V2)에서 자릅니다."""
+    import boundary_tools as bt
+    speech, method = bt.vad_speech(config, video, out_b, duration)
+    if speech is None:
+        say('  (Silero VAD 가 설치돼 있지 않아서 소리 크기(dB)로 말 구간을 셉니다. install.bat 을 다시 실행하면 좋아요.)')
+        speech, method = bt.speech_from_silences(silences, duration), 'silence_db'
+    fps = bt.video_fps(video['local_media'], config['tools']['ffprobe'])
+    finder = bt.ShotFinder(config, video, fps)
+
+    def shot_find(lo, hi):
         try:
-            frames, first = sb.read_gray_frames(video['local_media'], p['lo'], p['hi'] - p['lo'], fps,
-                                                config['tools']['ffmpeg'])
-            found = sb.find_cut(frames, first, fps, params['shot_min_ratio'])
+            return finder.find(lo, hi)
         except RuntimeError as e:
-            say(f'  {fmt_time(t)} 화면 읽기 실패: {str(e)[:120]}')
-        if found and p.get('before_talk') is not None and found[0] > p['before_talk'] + 0.1:
-            found = None  # 말이 시작한 뒤의 화면 전환은 버림
-        if found:
-            moved[t] = found[0]
-            counts['shot'] += 1
-            how[t] = '화면 전환'
-        else:
-            q = quiet_middle(t, p['lo'], p['hi'], silences)
-            if p.get('before_talk') is not None and q == t:
-                q = round(p['before_talk'] - 0.1, 3)  # 최소한 말 시작 바로 앞
-            moved[t] = q
-            counts['quiet' if q != t else 'none'] += 1
-            how[t] = '무음 가운데' if q != t else '못 찾음(그대로)'
-    say(f'  경계 {sum(counts.values())}곳: 이미 맞춤 {counts["keep"]}, 화면 전환에 맞춤 {counts["shot"]}, '
-        f'무음 가운데로 {counts["quiet"]}, 그대로 {counts["none"]}')
+            say(f'  {fmt_time(lo)} 화면 읽기 실패: {str(e)[:120]}')
+            return None
+
+    moved, how, counts = {}, {}, {}
+    for t in boundary_times(items, duration):
+        cut, kind, _ = bt.choose_cut(t, speech, shot_find)
+        moved[t], how[t] = cut, kind
+        counts[kind] = counts.get(kind, 0) + 1
+    say(f'  경계 {len(moved)}곳 ({"Silero VAD" if method == "silero" else "소리 크기"} + '
+        f'{"TransNet V2" if finder.method == "transnet" else "밝기 차이"}): '
+        + ', '.join(f'{k} {v}' for k, v in counts.items()))
     out = apply_boundaries(items, moved)
     for it in out:
-        it['start_how'] = how.get(it['raw_start_sec'], '그대로')
-        it['end_how'] = how.get(it['raw_end_sec'], '그대로')
+        it['start_how'] = how.get(it['raw_start_sec'], '방송 처음')
+        it['end_how'] = how.get(it['raw_end_sec'], '방송 끝')
     return out
 
 
@@ -758,22 +690,34 @@ def detect_fillers(config, hashes, params):
     return sorted(found, key=lambda x: x['start_sec'])
 
 
-def extract_frames(config, video, folder, every):
+def vision_times(spans, duration, around, step):
+    """화면 설명할 시각: 자르기 후보(구간 시작) 앞뒤 around 초 안에서 step 초마다 (Chapter-Llama 방식).
+    방송 전체를 3초마다 하는 것보다 훨씬 적습니다."""
+    times = set()
+    n = int(round(around / step))
+    for sp in spans:
+        c = sp['start_sec']
+        for k in range(-n, n + 1):
+            t = round(c + k * step, 1)
+            if 0 <= t < duration:
+                times.add(t)
+    return sorted(times)
+
+
+def extract_frames(config, video, folder, times):
+    """정해진 시각의 화면만 한 장씩 찍습니다 (이미 찍은 것은 건너뜀)."""
     folder.mkdir(parents=True, exist_ok=True)
-    done = folder / 'done.json'
-    if done.exists() and pg.read_json(done).get('every') == every:
-        files = sorted(folder.glob('f_*.jpg'))
-    else:
-        for old in folder.glob('f_*.jpg'):
-            old.unlink()
-        say(f'  {every:g}초마다 화면을 찍습니다 (1~5분).')
-        cmd = [pg.find_tool(config['tools']['ffmpeg']), '-nostdin', '-v', 'error', '-i', str(video['local_media']),
-               '-an', '-vf', f'fps=1/{every},scale={params_of(config)["frame_width"]}:-2', '-q:v', '4',
-               str(folder / 'f_%05d.jpg')]
-        subprocess.run(cmd, check=True)
-        files = sorted(folder.glob('f_*.jpg'))
-        pg.write_json(done, {'every': every, 'count': len(files)})
-    return [{'time_sec': round(i * every, 3), 'path': str(p)} for i, p in enumerate(files)]
+    ffmpeg = pg.find_tool(config['tools']['ffmpeg'])
+    width = params_of(config)['frame_width']
+    todo = [t for t in times if not (folder / f'at_{int(round(t * 10)):06d}.jpg').exists()]
+    if todo:
+        say(f'  경계 근처 화면 {len(times)}장 중 {len(todo)}장을 찍습니다.')
+    for t in todo:
+        dest = folder / f'at_{int(round(t * 10)):06d}.jpg'
+        subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-y', '-ss', f'{t:.3f}', '-i', str(video['local_media']),
+                        '-frames:v', '1', '-an', '-vf', f'scale={width}:-2', '-q:v', '4', str(dest)], check=True)
+    return [{'time_sec': t, 'path': str(folder / f'at_{int(round(t * 10)):06d}.jpg')} for t in times
+            if (folder / f'at_{int(round(t * 10)):06d}.jpg').exists()]
 
 
 VISION_PROMPT = """아래 그림 {n}장은 KBC 뉴스 방송 화면입니다. 순서대로 방송 {times}초 화면입니다.
@@ -804,9 +748,10 @@ def parse_vision(answer, n):
     return out
 
 
-def describe_frames(config, video, out, args, params):
+def describe_frames(config, video, out, args, params, spans, duration):
     from llm_client import LLMError, RemoteLLM, load_settings
-    frames = extract_frames(config, video, out / 'frames', params['frame_every_sec'])
+    times = vision_times(spans, duration, params['vision_around_sec'], params['vision_step_sec'])
+    frames = extract_frames(config, video, out / 'frames', times)
     settings = load_settings(None, args.vision_profile, {'timeout_sec': args.timeout})
     llm = RemoteLLM(settings)
     cache_path = out / f'vision_{re.sub(r"[^A-Za-z0-9_.-]", "_", llm.label)}.json'
@@ -901,8 +846,9 @@ def render_report(video, items, spans, decisions, summaries, info, params):
                      f'{it["end_sec"] - it["start_sec"]:.0f}초 | {(it["title"] or "").replace("|", "/")} | '
                      f'{it["confidence"]:.2f}{" ★" if it["needs_review"] else ""} | {exc} | {"; ".join(it["notes"])} |')
     if any('raw_start_sec' in it for it in items):
-        lines += ['', '## 기사 경계 (화면이 바뀌는 프레임에 맞춤)', '',
-                  '- 후보 = 처음 찾은 시각, 최종 = 실제로 자른 시각. 앞 기사 끝과 다음 기사 시작은 같은 프레임입니다.', '',
+        lines += ['', '## 기사 경계 (말소리 틈 + 화면 전환)', '',
+                  '- 후보 = LLM·얼굴이 고른 대략 시각, 최종 = 실제로 자른 시각. 말과 말 사이 틈 안에서, 화면이 바뀌는 프레임을 고릅니다.',
+                  '- 앞 기사 끝과 다음 기사 시작은 같은 프레임입니다 (겹치지 않음).', '',
                   '| # | 시작 후보 → 최종 | 어떻게 | 끝 후보 → 최종 | 어떻게 |', '|---|---|---|---|---|']
         for it in items:
             lines.append(f'| {it["item_no"]} | {it["raw_start_sec"]:.2f} → {it["start_sec"]:.3f} | {it.get("start_how", "")} | '
@@ -969,7 +915,7 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
     if args.no_vision:
         say('  건너뜀 (--no-vision). 앵커 얼굴 정보만 씁니다.')
     else:
-        frames, vision_label = describe_frames(config, video, out, args, params)
+        frames, vision_label = describe_frames(config, video, out, args, params, spans, duration)
 
     say(f'[8/{total}] 시간표 글 만들기')
     rows = build_timeline(transcript, frames, anchors, fillers, no_talk, silences)
@@ -1006,9 +952,9 @@ def cmd_run(args):
         say('        먼저 "② 사례 모으기"로 클립이 있는 다른 방송 몇 편에서 사례를 모아 주세요.')
     decisions, views, llm_label = decide_spans(spans, rows, cases, fixes, video['video_id'], out, args, params)
 
-    say(f'[10/{total}] 기사 묶기 + 경계를 화면 전환 프레임에 맞추기')
+    say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     items = assemble(spans, decisions, params['review_below'])
-    items = snap_items_to_frames(config, video, items, spans, seg_doc, tl['silences'], params)
+    items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'])
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
                                        'llm': llm_label, 'vision': vision_label, 'items': items})

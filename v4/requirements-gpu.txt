@@ -1,0 +1,4 @@
+# 그래픽카드(NVIDIA) 있는 LLM 컴퓨터에서만: faster-whisper(ctranslate2)가 쓰는 CUDA 12 부품
+# install.bat 이 nvidia-smi 가 보이면 자동으로 설치합니다
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*

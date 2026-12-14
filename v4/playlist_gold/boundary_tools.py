@@ -1,0 +1,222 @@
+# -*- coding: utf-8 -*-
+# ruff: noqa: E501  (한글 안내 문장은 화면 폭 계산상 길게 잡힘)
+r"""기사 경계를 정확히 자르는 "가위" 도구 (CPU만 있어도 됨).
+
+LLM은 "대략 여기서 기사가 바뀐다"까지만 정하고, 정확한 자리는 여기서 신호로 정합니다.
+
+  1. 말소리 틈:  Silero VAD로 "사람이 말하는 구간"을 찾습니다 (배경음악은 말로 안 셈).
+                 앞 기사의 마지막 말이 끝난 시각 A, 다음 기사의 첫 말이 시작한 시각 B 사이 = 틈.
+                 자르는 곳은 반드시 이 틈 안 -> 다음 기사 첫마디가 앞 기사 끝에 들어가지 않음.
+  2. 화면 전환:  틈 안에서 TransNet V2 점수가 가장 높은 프레임 (서서히 바뀌는 디졸브도 잡음).
+                 TransNet 이 없으면 예전 방식(밝기 차이)으로 찾습니다.
+  3. 화면 전환이 틈 안에 없으면 틈의 가운데.
+
+그래픽카드(CUDA)가 있으면 TransNet 은 그래픽카드로, 없으면 CPU로 돕니다 (경계 근처만 보므로 CPU도 몇 초).
+torch / transnetv2-pytorch / silero-vad 가 설치돼 있지 않으면 예전 방식(무음 dB, 밝기 차이)으로 돌아갑니다.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import numpy as np
+import pg_common as pg
+
+VAD_CHUNK_SEC = 600.0  # 긴 방송은 10분씩 나눠서 (메모리 아끼기)
+SHOT_MIN_SCORE = 0.3   # TransNet 점수가 이보다 낮으면 화면 전환이 없는 것으로 봄
+
+
+def say(text):
+    print(text, flush=True)
+
+
+# ---------------------------------------------------------------- 공통: 영상 정보, 프레임 읽기
+def video_fps(path, ffprobe='ffprobe', default=30000 / 1001):
+    try:
+        out = subprocess.run([pg.find_tool(ffprobe), '-v', 'error', '-select_streams', 'v:0',
+                              '-show_entries', 'stream=avg_frame_rate,r_frame_rate', '-of', 'json', str(path)],
+                             check=True, capture_output=True).stdout
+        s = (json.loads(out or b'{}').get('streams') or [{}])[0]
+        for key in ('avg_frame_rate', 'r_frame_rate'):
+            num, _, den = str(s.get(key) or '0/0').partition('/')
+            if float(den or 0) > 0 and float(num) > 0:
+                return float(num) / float(den)
+    except (FileNotFoundError, subprocess.CalledProcessError, ValueError):
+        pass
+    return default
+
+
+def read_rgb_frames(video, start_sec, duration_sec, fps, ffmpeg='ffmpeg', size=(48, 27)):
+    """짧은 구간을 작은 RGB 프레임으로. 돌려줌: (frames[N, h, w, 3] uint8, 첫 프레임 번호)."""
+    first_index = max(0, int(np.ceil(start_sec * fps - 1e-6)))
+    seek = max(0.0, (first_index - 0.5) / fps)  # 반 프레임 앞에서 시작해야 first_index 가 안 빠짐
+    w, h = size
+    base = [pg.find_tool(ffmpeg), '-nostdin', '-v', 'error', '-ss', f'{seek:.6f}', '-i', str(video),
+            '-t', f'{duration_sec:.3f}', '-an', '-vf', f'scale={w}:{h}', '-pix_fmt', 'rgb24']
+    proc = subprocess.run(base + ['-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True)
+    if proc.returncode and b'fps_mode' in proc.stderr:  # 아주 옛 FFmpeg
+        proc = subprocess.run(base + ['-vsync', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True)
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.decode('utf-8', 'replace')[-400:])
+    data = np.frombuffer(proc.stdout, dtype=np.uint8)
+    n = data.size // (w * h * 3)
+    return data[:n * w * h * 3].reshape(n, h, w, 3), first_index
+
+
+# ---------------------------------------------------------------- 1. 말소리 (Silero VAD)
+def speech_from_silences(silences, duration, min_gap=0.3):
+    """VAD가 없을 때: 무음(dB) 구간의 반대 = 소리 구간. 짧은 숨(min_gap 미만)은 소리로 이어 붙임."""
+    out, t = [], 0.0
+    for a, b in sorted((a, b) for a, b in silences if b - a >= min_gap):
+        if a > t:
+            out.append((round(t, 3), round(a, 3)))
+        t = max(t, b)
+    if duration and t < duration:
+        out.append((round(t, 3), round(float(duration), 3)))
+    return out
+
+
+def merge_touching(segments, join_gap=0.05):
+    out = []
+    for a, b in sorted(segments):
+        if out and a - out[-1][1] <= join_gap:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return [(round(a, 3), round(b, 3)) for a, b in out]
+
+
+def load_vad():
+    """Silero VAD 모델. 없으면 None (예전 무음 방식으로)."""
+    try:
+        import torch  # noqa: F401
+        from silero_vad import get_speech_timestamps, load_silero_vad
+    except ImportError:
+        return None
+    return load_silero_vad(), get_speech_timestamps
+
+
+def vad_speech(config, video, out, duration):
+    """방송 전체의 말소리 구간 [(시작, 끝)] (첫 영상 프레임 = 0초). out/speech_vad.json 에 저장."""
+    path = out / 'speech_vad.json'
+    if path.exists():
+        return [tuple(x) for x in pg.read_json(path)['speech']], 'silero'
+    vad = load_vad()
+    if vad is None:
+        return None, None
+    model, get_ts = vad
+    import torch
+    ffmpeg = pg.find_tool(config['tools']['ffmpeg'])
+    offset = pg.probe_start_offset(video['local_media'], config['tools']['ffprobe'])
+    say(f'  말소리 구간 찾기 (Silero VAD, 10분에 30초 정도). 방송 길이 {duration / 60:.0f}분')
+    speech, t = [], 0.0
+    while duration <= 0 or t < duration:
+        cmd = [ffmpeg, '-nostdin', '-v', 'error', '-ss', f'{t:.3f}', '-t', f'{VAD_CHUNK_SEC:.3f}',
+               '-i', str(video['local_media']), '-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', '-']
+        audio = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, dtype=np.float32)
+        if audio.size < 1600:
+            break
+        stamps = get_ts(torch.from_numpy(audio.copy()), model, sampling_rate=16000, return_seconds=True,
+                        min_silence_duration_ms=150, speech_pad_ms=30)
+        speech += [(t + s['start'] + offset, t + s['end'] + offset) for s in stamps]
+        t += VAD_CHUNK_SEC
+        if duration > 0:
+            say(f'    {min(t, duration) / 60:.0f}분 / {duration / 60:.0f}분')
+    speech = merge_touching(speech)
+    pg.write_json(path, {'method': 'silero', 'speech': speech})
+    return speech, 'silero'
+
+
+def find_gap(t, speech, max_dist=3.0, min_gap=0.08):
+    """t 근처에서 "말과 말 사이 틈" (A, B). A = 앞 말이 끝난 시각, B = 다음 말이 시작한 시각.
+    t가 틈 안이면 그 틈. 아니면 가까운 틈 (길이가 긴 틈을 조금 더 믿음). 3초 안에 없으면 None."""
+    gaps = []
+    prev_end = 0.0
+    for a, b in speech:
+        if a - prev_end >= min_gap:
+            gaps.append((prev_end, a))
+        prev_end = max(prev_end, b)
+    best = None
+    for a, b in gaps:
+        dist = 0.0 if a <= t <= b else min(abs(t - a), abs(t - b))
+        if dist > max_dist:
+            continue
+        score = dist - 0.3 * min(b - a, 2.0)
+        if best is None or score < best[0]:
+            best = (score, a, b)
+    return (round(best[1], 3), round(best[2], 3)) if best else None
+
+
+# ---------------------------------------------------------------- 2. 화면 전환 (TransNet V2)
+class ShotFinder:
+    """TransNet V2 가 있으면 그걸로, 없으면 예전 밝기 차이 방식으로 화면 전환 프레임을 찾습니다."""
+
+    def __init__(self, config, video, fps):
+        self.config, self.video, self.fps = config, video, fps
+        self.ffmpeg = config['tools']['ffmpeg']
+        self._model = None
+        self.method = None
+
+    def _load(self):
+        if self.method is None:
+            try:
+                import torch
+                from transnetv2_pytorch import TransNetV2
+                device = 'cuda' if torch.cuda.is_available() else 'cpu'  # LLM 컴퓨터면 그래픽카드
+                self._model = TransNetV2(device=device)
+                self._model.eval()
+                self.method = 'transnet'
+            except ImportError:
+                self.method = 'brightness'
+                say('  (TransNet V2 가 설치돼 있지 않아서 예전 밝기 차이 방식으로 화면 전환을 찾습니다. install.bat 을 다시 실행하면 좋아요.)')
+        return self.method
+
+    def scores(self, lo, hi, context=2.0):
+        """[lo-context, hi+context] 프레임마다 "이 프레임 다음에 화면이 바뀜" 점수. (times_of_next_frame, scores)"""
+        import torch
+        frames, first = read_rgb_frames(self.video['local_media'], max(0.0, lo - context),
+                                        hi - lo + 2 * context, self.fps, self.ffmpeg)
+        if len(frames) < 2:
+            return np.array([]), np.array([])
+        with torch.no_grad():
+            single, _ = self._model.predict_frames(torch.from_numpy(frames.copy()), quiet=True)
+        single = np.asarray(single, dtype=np.float32).ravel()[:len(frames)]
+        # TransNet 은 "한 장면의 마지막 프레임"에 점수를 줌 -> 다음 장면 시작 = i + 1
+        starts = (first + np.arange(len(single)) + 1) / self.fps
+        return starts, single
+
+    def find(self, lo, hi):
+        """[lo, hi] 안에서 새 장면이 시작하는 시각. 돌려줌 (시각, 점수) 또는 None."""
+        if hi - lo < 0.5 / self.fps:
+            return None
+        if self._load() == 'transnet':
+            starts, single = self.scores(lo, hi)
+            pad = 0.5 / self.fps
+            ok = (starts >= lo - pad) & (starts <= hi + pad)
+            if not ok.any():
+                return None
+            i = int(np.argmax(np.where(ok, single, -1.0)))
+            if single[i] < SHOT_MIN_SCORE:
+                return None
+            return round(float(starts[i]), 3), round(float(single[i]), 3)
+        import segment_broadcast as sb
+        frames, first = sb.read_gray_frames(self.video['local_media'], lo, hi - lo, self.fps, self.ffmpeg)
+        found = sb.find_cut(frames, first, self.fps, 2.5)
+        return (found[0], found[2]) if found else None
+
+
+# ---------------------------------------------------------------- 3. 경계 하나 정하기
+def choose_cut(t, speech, shot_find, max_dist=3.0):
+    """경계 후보 t 하나 -> (자를 시각, 어떻게, 틈). shot_find(lo, hi) -> (시각, 점수) 또는 None."""
+    gap = find_gap(t, speech, max_dist=max_dist) if speech is not None else None
+    if gap:
+        a, b = gap
+        found = shot_find(a, b)
+        if found:
+            return found[0], '틈 안 화면 전환', gap
+        return round((a + b) / 2, 3), '틈 가운데', gap
+    found = shot_find(max(0.0, t - 1.5), t + 0.3)
+    if found:
+        return found[0], '화면 전환 (틈 없음)', None
+    return t, '그대로 (틈·전환 없음)', None

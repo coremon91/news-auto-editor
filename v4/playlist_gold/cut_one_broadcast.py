@@ -31,10 +31,13 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import itertools
+import os
 import re
 import statistics
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -624,20 +627,108 @@ def step_faces(config, root, video, out):
     return faces, anchors, label_of, recomputed
 
 
-def whisper_pieces(WhisperModel, name, media):
-    """그래픽카드(CUDA)가 되면 그걸로, 안 되면(드라이버·DLL 없음) CPU로 다시 합니다."""
+def add_nvidia_dll_dirs():
+    """Windows: pip 로 받은 CUDA 부품(nvidia-cublas-cu12, nvidia-cudnn-cu12)의 DLL 폴더를 찾게 해 줍니다."""
+    if os.name != 'nt':
+        return
+    try:  # CUDA판 torch 가 있으면 그 안의 cublas/cudnn DLL 을 먼저 올려 둠 (ctranslate2 가 같이 씀)
+        import torch  # noqa: F401
+    except (ImportError, OSError):
+        pass
+    import site
+    for root in site.getsitepackages() + [site.getusersitepackages()]:
+        for bin_dir in Path(root).glob('nvidia/*/bin'):
+            try:
+                os.add_dll_directory(str(bin_dir))
+                os.environ['PATH'] = str(bin_dir) + os.pathsep + os.environ.get('PATH', '')
+            except OSError:
+                pass
+
+
+def gpu_whisper_ready():
+    """auto 일 때: faster-whisper 가 있고 그래픽카드(CUDA)가 보이면 whisper 를 먼저 씁니다 (LLM 컴퓨터)."""
+    import importlib.util
+    return importlib.util.find_spec('faster_whisper') is not None and whisper_device()[0] == 'cuda'
+
+
+def whisper_device():
+    """그래픽카드(CUDA)가 보이면 cuda+float16, 아니면 cpu+int8 (CPU에서 가장 빠름)."""
+    add_nvidia_dll_dirs()
     try:
-        model = WhisperModel(name, device='auto', compute_type='default')
-        pieces, _ = model.transcribe(media, language='ko', vad_filter=True)
-        first = next(pieces, None)
+        import ctranslate2
+        if ctranslate2.get_cuda_device_count() > 0:
+            return 'cuda', 'float16'
+    except (ImportError, RuntimeError, OSError):
+        pass
+    return 'cpu', 'int8'
+
+
+def load_whisper(WhisperModel, name, device=None):
+    device, compute = (device, 'int8') if device == 'cpu' else whisper_device()
+    say(f'  whisper {name} 모델 준비 ({"그래픽카드" if device == "cuda" else "CPU, 느림"}). '
+        f'처음이면 모델을 내려받습니다 (small 0.5GB, medium 1.5GB, large-v3-turbo 1.6GB, 몇 분).')
+    try:
+        return WhisperModel(name, device=device, compute_type=compute, cpu_threads=os.cpu_count() or 4), device
     except (RuntimeError, OSError, ValueError) as e:
+        if device == 'cpu':
+            raise
+        say(f'  그래픽카드로 못 열어서 CPU로 합니다 ({str(e)[:80]}).')
+        return WhisperModel(name, device='cpu', compute_type='int8', cpu_threads=os.cpu_count() or 4), 'cpu'
+
+
+def clock(sec):
+    sec = int(max(0, sec))
+    return f'{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}' if sec >= 3600 else f'{sec // 60}:{sec % 60:02d}'
+
+
+def whisper_segments(WhisperModel, name, media, partial_path, report_every=30.0, now=None):
+    """음성 -> [{start_sec, end_sec, text}] (오디오 기준 초, 시작 보정 전).
+    진행률(몇 분 / 전체, 남은 시간)을 자주 보여 주고, 중간 결과를 partial_path 에 저장해서
+    멈췄다 다시 하면 이어서 합니다."""
+    now = now or time.monotonic
+    done = []
+    if partial_path.exists():
+        old = pg.read_json(partial_path)
+        if old.get('model') == name:
+            done = old.get('segments', [])
+    resume_at = done[-1]['end_sec'] if done else 0.0
+    model, device = load_whisper(WhisperModel, name)
+
+    def start(model):
+        opts = {'language': 'ko', 'vad_filter': True}
+        if resume_at > 0:  # 이어서: 그 시각부터
+            opts = {'language': 'ko', 'vad_filter': False, 'clip_timestamps': [resume_at]}
+        pieces, info = model.transcribe(str(media), **opts)
+        return pieces, info, next(pieces, None)
+
+    if resume_at > 0:
+        say(f'  지난번에 {clock(resume_at)}까지 해 둔 것이 있어서 이어서 합니다.')
+    say('  소리 구간을 찾는 중 (1~2분)...')
+    try:
+        pieces, info, first = start(model)
+    except (RuntimeError, OSError, ValueError) as e:
+        if device == 'cpu':
+            raise
         say(f'  그래픽카드로 음성 인식을 못 해서 CPU로 합니다 ({str(e)[:80]}). 더 오래 걸립니다.')
-        model = WhisperModel(name, device='cpu', compute_type='int8')
-        pieces, _ = model.transcribe(media, language='ko', vad_filter=True)
-        first = next(pieces, None)
-    if first is not None:
-        yield first
-        yield from pieces
+        model, device = load_whisper(WhisperModel, name, device='cpu')
+        pieces, info, first = start(model)
+    total = float(getattr(info, 'duration', 0) or 0)
+    t0 = now()
+    last_say, last_pos = t0, resume_at
+    say(f'  음성 인식 시작: 방송 길이 {clock(total)}. 아래 숫자가 계속 늘어나면 정상입니다 (멈춘 게 아님).')
+    for p in itertools.chain([first] if first is not None else [], pieces):
+        done.append({'start_sec': round(p.start, 3), 'end_sec': round(p.end, 3), 'text': p.text.strip()})
+        t = now()
+        if p.end - last_pos >= report_every or t - last_say >= 60:
+            spent = t - t0
+            speed = (p.end - resume_at) / spent if spent > 0 else 0
+            left = (total - p.end) / speed if speed > 0 and total else 0
+            pct = f' ({100 * p.end / total:.0f}%)' if total else ''
+            say(f'    {clock(p.end)} / {clock(total)}{pct} · {clock(spent)} 지남'
+                + (f' · 남은 시간 약 {clock(left)}' if left else ''))
+            save(partial_path, {'model': name, 'segments': done})
+            last_say, last_pos = t, p.end
+    return done
 
 
 def step_transcript(config, video, out, mode, whisper_model):
@@ -646,6 +737,9 @@ def step_transcript(config, video, out, mode, whisper_model):
         data = pg.read_json(path)
         if mode == 'auto' or data.get('source', '').startswith(mode):
             return data
+    if mode == 'auto' and gpu_whisper_ready():
+        say('  그래픽카드가 있어서 유튜브 자막 대신 whisper로 음성을 글자로 바꿉니다.')
+        mode = 'whisper'
     subs = [Path(p) for p in video.get('local_subtitles') or []]
     subs.sort(key=lambda p: (0 if re.search(r'\.ko\.vtt$', p.name) else 1, p.name))
     data = None
@@ -663,25 +757,17 @@ def step_transcript(config, video, out, mode, whisper_model):
                 )
             WhisperModel = None
         if WhisperModel is not None:
-            say(
-                f'  faster-whisper({whisper_model})로 음성을 글자로 바꿉니다. 오래 걸릴 수 있습니다.'
-            )
             offset = pg.probe_start_offset(video['local_media'], config['tools']['ffprobe'])
-            segs = []
-            for p in whisper_pieces(WhisperModel, whisper_model, video['local_media']):
-                segs.append(
-                    {
-                        'start_sec': round(p.start + offset, 3),
-                        'end_sec': round(p.end + offset, 3),
-                        'text': p.text.strip(),
-                    }
-                )
-                if len(segs) % 100 == 0:
-                    say(f'    {p.end:.0f}초까지')
+            partial = out / 'transcript.partial.json'
+            raw = whisper_segments(WhisperModel, whisper_model, video['local_media'], partial)
+            segs = [{**x, 'start_sec': round(x['start_sec'] + offset, 3), 'end_sec': round(x['end_sec'] + offset, 3)}
+                    for x in raw]
+            say(f'  음성 인식 끝: {len(segs)}줄')
             data = {'source': f'whisper:{whisper_model}', 'segments': segs}
     if data is None:
         data = {'source': 'none', 'segments': []}
     save(path, data)
+    (out / 'transcript.partial.json').unlink(missing_ok=True)
     return data
 
 
@@ -984,7 +1070,7 @@ def main(argv=None):
         '--stt',
         choices=['auto', 'subtitle', 'whisper'],
         default='auto',
-        help='auto=유튜브 자막 먼저, 없으면 faster-whisper',
+        help='auto=그래픽카드 있으면 whisper, 없으면 유튜브 자막 (자막 없으면 whisper)',
     )
     ap.add_argument('--whisper-model', default='small')
     ap.add_argument('--no-llm', action='store_true', help='LLM 없이 얼굴 규칙만')

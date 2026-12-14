@@ -1,9 +1,13 @@
 # AUTO_CUT v4 에 필요한 파이썬 패키지 (install.bat 이 설치합니다)
-# Python 3.10 이상 (지금 PC: 3.14). FFmpeg 는 따로 설치 (PATH 또는 config.json 의 tools).
+# Python 3.10 이상. FFmpeg 는 따로 설치 (PATH 또는 config.json 의 tools).
 yt-dlp[default]
 numpy
 opencv-python-headless
-# 음성 인식 (유튜브 자막 대신 소리를 직접 글자로)
+# 음성 인식 (유튜브 자막 대신 소리를 직접 글자로). 그래픽카드 있는 LLM 컴퓨터에서 주로 씀
 faster-whisper>=1.1
+# 경계 자르기 (가위): 말소리 틈 = Silero VAD, 화면 전환 = TransNet V2. CPU만 있어도 됨
+# torch 는 여기 적지 않음: install.bat 이 그래픽카드가 있으면 CUDA판, 없으면 CPU판으로 먼저 설치합니다
+silero-vad>=5.1
+transnetv2-pytorch>=1.0.5
 # 시험용
 pytest
