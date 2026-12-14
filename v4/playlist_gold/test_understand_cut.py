@@ -351,7 +351,7 @@ def test_learn_collects_cases_without_llm(tmp_path, monkeypatch):
         uc.main(['--config', str(config_path), 'learn'])
 
 
-def test_boundary_plan_keeps_snapped_faces_and_searches_quiet_gap():
+def test_boundary_plan_rechecks_snapped_faces_and_searches_quiet_gap():
     items = [{'start_sec': 0.0, 'end_sec': 65.5}, {'start_sec': 65.5, 'end_sec': 120.0}]
     spans = [{'start_sec': 0.0, 'end_sec': 65.5, 'sources': ['start']},
              {'start_sec': 65.5, 'end_sec': 120.0, 'sources': ['pause', 'signoff']}]
@@ -360,7 +360,7 @@ def test_boundary_plan_keeps_snapped_faces_and_searches_quiet_gap():
     mid = plan[1]
     assert mid['lo'] == 63.0 and mid['hi'] == 65.8                  # 앞 무음 시작부터 찾음
     plan = uc.boundary_plan(items, spans, {65.5}, SILENCES, P)       # 이미 화면 전환에 맞춘 얼굴 후보
-    assert plan[1]['how'] == 'keep'
+    assert plan[1] == {'time_sec': 65.5, 'lo': 65.0, 'hi': 65.8, 'how': 'search'}  # 바로 앞뒤만 다시 확인
 
 
 def test_face_boundary_searches_one_second_back():
