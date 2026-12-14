@@ -403,3 +403,16 @@ def test_shot_change_found_on_exact_frame(tmp_path):
     for lo in (29.7, 30.0, 30.5):
         frames, first = sb.read_gray_frames(media, lo, 1.8, 10)
         assert sb.find_cut(frames, first, 10, 2.5)[:2] == (31.0, 310)
+
+
+def test_cut_inside_anchor_first_words_moves_before_talk():
+    """화면 전환을 말 시작 뒤에서 찾았던 경계 -> 다음 기사 첫마디가 앞 기사 끝에 들어감. 말 앞으로 옮김."""
+    sil = [(63.0, 65.0), (66.0, 66.1)]               # 63~65초 무음, 65초에 앵커 첫마디 시작
+    assert uc.talk_started_before(65.6, sil) == (63.0, 65.0)
+    assert uc.talk_started_before(64.0, sil) is None   # 무음 속이면 괜찮음
+    assert uc.talk_started_before(67.0, sil) == (63.0, 65.0)  # 0.1초 숨은 무음으로 안 침
+    items = [{'start_sec': 0.0, 'end_sec': 65.6}, {'start_sec': 65.6, 'end_sec': 120.0}]
+    spans = [{'start_sec': 0.0, 'end_sec': 65.6, 'sources': ['start']},
+             {'start_sec': 65.6, 'end_sec': 120.0, 'sources': ['face']}]
+    plan = uc.boundary_plan(items, spans, {65.6}, sil, P)
+    assert plan[1]['lo'] == 63.0 and plan[1]['hi'] == 65.1 and plan[1]['before_talk'] == 65.0

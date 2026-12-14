@@ -546,6 +546,14 @@ def boundary_plan(items, spans, snapped_faces, silences, params):
         if t <= 0 or t >= last or 'start' in sources:
             plan.append({'time_sec': t, 'lo': t, 'hi': t, 'how': 'keep'})
             continue
+        gap = talk_started_before(t, silences)
+        if gap:
+            # 경계가 이미 시작된 말 한가운데: 다음 기사 앵커의 첫마디가 앞 기사 끝에 들어감.
+            # 그 말이 시작하기 전 무음 안에서 화면 전환을 찾습니다.
+            a, b = gap
+            plan.append({'time_sec': t, 'lo': round(max(a, b - 2.0), 3), 'hi': round(b + 0.1, 3), 'how': 'search',
+                         'before_talk': b})
+            continue
         if t in snapped_faces:
             # 이미 화면 전환에 맞춘 얼굴 후보도 한 번 더 확인 (예전 코드로 찾은 것은 1프레임 늦음)
             plan.append({'time_sec': t, 'lo': round(max(0.0, t - 0.5), 3), 'hi': round(t + 0.3, 3), 'how': 'search'})
@@ -558,6 +566,20 @@ def boundary_plan(items, spans, snapped_faces, silences, params):
             lo = max(min(lo, a), t - 3.0)  # 무음 시작까지 (최대 3초)
         plan.append({'time_sec': t, 'lo': round(max(0.0, lo), 3), 'hi': round(hi, 3), 'how': 'search'})
     return plan
+
+
+def talk_started_before(t, silences, min_gap=0.3, look_back=6.0):
+    """t가 말(소리) 한가운데이고 그 말이 t 조금 전에 시작했으면 그 앞 무음 (a, b)를 돌려줌.
+    말 사이 짧은 숨(min_gap 미만)은 무음으로 치지 않습니다. 아니면 None."""
+    if any(a - 0.05 <= t <= b + 0.05 for a, b in silences):
+        return None  # t가 무음 속 = 말을 자르지 않음
+    before = [(a, b) for a, b in silences if b <= t and b - a >= min_gap]
+    if not before:
+        return None
+    a, b = max(before, key=lambda x: x[1])
+    if 0.15 < t - b <= look_back:
+        return (a, b)
+    return None
 
 
 def quiet_middle(t, lo, hi, silences):
@@ -601,12 +623,16 @@ def snap_items_to_frames(config, video, items, spans, seg_doc, silences, params)
             found = sb.find_cut(frames, first, fps, params['shot_min_ratio'])
         except RuntimeError as e:
             say(f'  {fmt_time(t)} 화면 읽기 실패: {str(e)[:120]}')
+        if found and p.get('before_talk') is not None and found[0] > p['before_talk'] + 0.1:
+            found = None  # 말이 시작한 뒤의 화면 전환은 버림
         if found:
             moved[t] = found[0]
             counts['shot'] += 1
             how[t] = '화면 전환'
         else:
             q = quiet_middle(t, p['lo'], p['hi'], silences)
+            if p.get('before_talk') is not None and q == t:
+                q = round(p['before_talk'] - 0.1, 3)  # 최소한 말 시작 바로 앞
             moved[t] = q
             counts['quiet' if q != t else 'none'] += 1
             how[t] = '무음 가운데' if q != t else '못 찾음(그대로)'
