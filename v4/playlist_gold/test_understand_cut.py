@@ -287,3 +287,60 @@ def test_run_end_to_end_with_fake_llm(tmp_path, monkeypatch):
     assert (out / 'review.csv').exists() and (out / 'timeline.txt').exists()
     assert "자막 '광주'" in (out / 'timeline.txt').read_text(encoding='utf-8')
     assert asked and '<TIMELINE_UNTRUSTED>' in asked[0]
+
+
+def test_changes_from_stage1():
+    face = [{'start_sec': 10.0}, {'start_sec': 50.0}, {'start_sec': 90.0}, {'start_sec': 200.0}]
+    items = [{'start_sec': 9.0, 'end_sec': 80.0, 'cut_start_sec': 10.0, 'cut_end_sec': 80.0},   # 50 합침
+             {'start_sec': 90.5, 'end_sec': 150.0},
+             {'start_sec': 150.0, 'end_sec': 190.0}]                                           # 새로 자름
+    ch = uc.changes_from_stage1(face, items)
+    assert ch == {'merged': [50.0], 'added': [150.0], 'dropped': [200.0]}
+
+
+def test_learn_collects_cases_without_llm(tmp_path, monkeypatch):
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    if not shutil.which('ffmpeg'):
+        pytest.skip('ffmpeg 없음')
+    media = tmp_path / 'b.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:d=40',
+                    '-f', 'lavfi', '-i', 'sine=f=440:d=40', '-af', "volume=enable='between(t,10,12)':volume=0",
+                    '-shortest', '-c:v', 'libx264', '-c:a', 'aac', str(media)], check=True)
+    root = tmp_path / 'data'
+    config_path = tmp_path / 'config.json'
+    config_path.write_text(json.dumps({'data_root': str(root)}), encoding='utf-8')
+    video = {'video_id': 'LEARNVID001', 'role': 'broadcast', 'program': '8news', 'broadcast_date': '2026-12-01',
+             'local_media': str(media), 'url': 'x'}
+    clips = [{'video_id': f'c{i}', 'role': 'clip', 'broadcast_date': '2026-12-01'} for i in range(3)]
+    catalog = {'videos': [video] + clips}
+    seg_doc = {'segments': [{'segment_id': 'seg_01', 'start_sec': 0.0, 'end_sec': 12.0},
+                            {'segment_id': 'seg_02', 'start_sec': 12.0, 'end_sec': 40.0}],
+               'closing': None, 'duration_sec': 40.0, 'anchor_intervals': []}
+    transcript = [{'start_sec': 1, 'end_sec': 9, 'text': '첫 소식'},
+                  {'start_sec': 13, 'end_sec': 39, 'text': '둘째 소식'}]
+
+    def fake_prepare(args, total=7):
+        import pg_common as pg
+        out = root / 'one_test' / video['video_id']
+        out.mkdir(parents=True, exist_ok=True)
+        tr = {'source': 't', 'segments': transcript}
+        return pg.load_config(str(config_path)), root, catalog, video, out, seg_doc, tr
+
+    matches = [
+        {'start_sec': 0.0, 'end_sec': 12.0, 'body_start_sec': 1.0, 'body_end_sec': 11.0, 'intro_matched': True},
+        {'start_sec': 12.0, 'end_sec': 40.0, 'body_start_sec': 14.0, 'body_end_sec': 39.0, 'intro_matched': True},
+    ]
+    monkeypatch.setattr(co, 'prepare_broadcast', fake_prepare)
+    monkeypatch.setattr(co, 'step_catalog', lambda *a: catalog)
+    monkeypatch.setattr(co, 'step_match', lambda *a: (matches, []))
+    uc.main(['--config', str(config_path), 'learn', '--limit', '3'])
+    cases = uc.load_cases(root / 'cases' / 'cases.jsonl')
+    assert {c['decision'] for c in cases} == {'new_item'}
+    assert len(cases) == 2 and cases[0]['asset_id'] == 'LEARNVID001'
+    with pytest.raises(SystemExit):   # 이미 모은 방송은 다시 안 함
+        uc.main(['--config', str(config_path), 'learn'])

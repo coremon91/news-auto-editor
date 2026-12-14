@@ -5,6 +5,7 @@ r"""2단계: 내용을 이해해서 자르기. 방송을 "시간표 글"로 바�
     python understand_cut.py run --video SpML_ALR200            # 방송 한 편 자르기 (+ 클립이 있으면 비교)
     python understand_cut.py run --video SpML_ALR200 --mp4      # 기사별 MP4까지
     python understand_cut.py run --no-vision                    # 화면 설명(Nemotron VL) 없이 빠르게
+    python understand_cut.py learn --limit 5                    # 클립 있는 방송 5편에서 사례 모으기 (= 학습, LLM 없이)
     python understand_cut.py filler-add --video ID --start 612 --end 627 --name 예고
     python understand_cut.py cases                              # 모아 둔 사례 개수 보기
 
@@ -755,13 +756,23 @@ def render_report(video, items, spans, decisions, summaries, info, params):
         f'- 만든 시각: {pg.now()}',
         f'- 자막: {info["stt"]} / 화면 설명: {info["vision"] or "사용 안 함"} / 판단 LLM: {info["llm"]}',
         f'- 자르기 후보 {len(spans)}곳 → 기사 {len(items)}개. 사람 확인 필요 {len(low)}곳 (review.csv 의 ★)',
-        f'- 사례집에서 쓴 사례: {info["cases"]}개 / 찾은 필러: {info["fillers"]}개',
+        f'- 사례집: 전체 {info["cases"]}개 중 예시로 쓸 수 있던 것(다른 방송) {info["usable_cases"]}개 / 사람이 고친 곳 {info["humans"]}개 / 찾은 필러: {info["fillers"]}개',
         f'- 앞뒤 규칙: {"적용" if info["rules"] else "사용 안 함"}', '',
     ]
     if summaries:
         import cut_one_broadcast as co
         lines += ['## 유튜브 클립과 비교 (학습용)', '', '- 차이 = 우리 컷 − 클립 (초)', '']
         lines += [co.summary_line(name, s) for name, s in summaries.items()] + ['']
+    ch = info.get('changes') or {}
+    lines += ['## 1단계(얼굴 후보)와 달라진 곳', '',
+              f'- 합친 곳 {len(ch.get("merged", []))}개 (얼굴은 나왔지만 같은 기사로 봄): '
+              + (', '.join(fmt_time(t) for t in ch.get('merged', [])) or '없음'),
+              f'- 새로 자른 곳 {len(ch.get("added", []))}개 (얼굴 없이 내용으로 자름): '
+              + (', '.join(fmt_time(t) for t in ch.get('added', [])) or '없음'),
+              f'- 뺀 곳 {len(ch.get("dropped", []))}개 (필러·인사 등): '
+              + (', '.join(fmt_time(t) for t in ch.get('dropped', [])) or '없음'), '']
+    if not any(ch.get(k) for k in ('merged', 'added', 'dropped')):
+        lines += ['> 1단계와 기사 시작이 모두 같습니다. 예시 사례가 없으면 이렇게 되기 쉽습니다 ("⑤ 사례 모으기"를 먼저).', '']
     lines += ['## 기사', '', '| # | 시작 | 끝 | 길이 | 제목 | 확신 | 예외 | 메모 |', '|---|---|---|---|---|---|---|---|']
     for it in items:
         exc = ', '.join(EXCEPTION_KO.get(e, e) for e in it['exceptions'])
@@ -778,18 +789,40 @@ def render_report(video, items, spans, decisions, summaries, info, params):
 
 
 # ================================================================ commands
-def cmd_run(args):
-    import cut_one_broadcast as co
-    total = 12
-    config, root, catalog, video, out_b, seg_doc, tr = co.prepare_broadcast(args, total=total)
-    params = params_of(config)
-    out = out_b / 'understand'
-    out.mkdir(exist_ok=True)
-    transcript = tr['segments']
-    duration = float(seg_doc.get('duration_sec') or video.get('duration_sec') or 0)
-    if not transcript:
-        say('  경고: 자막이 없습니다. 내용 이해가 약해집니다 (--stt whisper 를 권합니다).')
+def harvest_cases(config, video, spans, views, matches, params):
+    """클립 위치로 정답을 아는 구간을 사례집에 넣습니다 (학습 때만). 새로 넣은 개수를 돌려줌."""
+    learned = []
+    for s, (b, i) in zip(spans, views):
+        d = label_from_clips(s, matches, params['case_match_sec'])
+        if d:
+            learned.append(make_case(video['video_id'], s, d, b, i, 'clip_match', tags_for(s, d),
+                                     date=video.get('broadcast_date')))
+    added = add_cases(cases_path(config), learned)
+    say(f'  클립 {len(matches)}개 위치로 정답을 아는 구간 {len(learned)}곳 → 사례집에 새로 {added}개 '
+        f'(예외 {sum(bool(c["tags"]) for c in learned)}개)')
+    if not matches:
+        say('  주의: 이 방송에서 클립 위치를 하나도 못 찾아서 배울 사례가 없습니다.')
+    return added
 
+
+def changes_from_stage1(face_segments, items, tol=2.0):
+    """1단계(얼굴 후보)와 2단계 결과가 다른 곳: 합친 곳(merged), 새로 자른 곳(added), 뺀 곳(dropped)."""
+    face = [s['start_sec'] for s in face_segments]
+    starts = [it.get('cut_start_sec', it['start_sec']) for it in items]
+    merged, dropped = [], []
+    for t in face:
+        if any(abs(t - x) <= tol for x in starts):
+            continue
+        inside = any(it.get('cut_start_sec', it['start_sec']) + tol < t < it.get('cut_end_sec', it['end_sec']) - tol
+                     for it in items)
+        (merged if inside else dropped).append(t)
+    added = [x for x in starts if not any(abs(x - t) <= tol for t in face)]
+    return {'merged': merged, 'added': added, 'dropped': dropped}
+
+
+def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args, params, total):
+    """6~8단계: 후보, 화면 설명, 시간표 글. run 과 learn 이 같이 씁니다."""
+    import cut_one_broadcast as co
     say(f'[6/{total}] 자를 수 있는 자리 후보 찾기 (넉넉하게)')
     silences = co.broadcast_silences(config, video, out_b)
     duration = duration or (max((b for _, b in silences), default=0))
@@ -817,10 +850,32 @@ def cmd_run(args):
                                           'rows': rows, 'spans': spans, 'fillers': fillers})
     say(f'  {len(rows)}줄: {out / "timeline.txt"}')
 
+    return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label}
+
+
+def cmd_run(args):
+    import cut_one_broadcast as co
+    total = 12
+    config, root, catalog, video, out_b, seg_doc, tr = co.prepare_broadcast(args, total=total)
+    params = params_of(config)
+    out = out_b / 'understand'
+    out.mkdir(exist_ok=True)
+    transcript = tr['segments']
+    duration = float(seg_doc.get('duration_sec') or video.get('duration_sec') or 0)
+    if not transcript:
+        say('  경고: 자막이 없습니다. 내용 이해가 약해집니다 (--stt whisper 를 권합니다).')
+
+    tl = make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args, params, total)
+    spans, rows, fillers, vision_label = tl['spans'], tl['rows'], tl['fillers'], tl['vision']
+
     say(f'[9/{total}] LLM 판단 (구간마다 1번, 비슷한 사례와 같이)')
     cases = load_cases(cases_path(config))
     fixes = read_review_fixes(out / 'review.csv')
-    say(f'  사례집 {len(cases)}개, 사람이 고친 곳 {len(fixes)}개')
+    usable = sum(c.get('asset_id') != video['video_id'] for c in cases)
+    say(f'  사례집 {len(cases)}개 (이 방송 말고 다른 방송 사례 {usable}개를 예시로 씀), 사람이 고친 곳 {len(fixes)}개')
+    if not usable:
+        say('  주의: 예시로 쓸 사례가 없어서 LLM이 기본 설명만 보고 판단합니다. 1단계와 거의 같게 나올 수 있어요.')
+        say('        먼저 "⑤ 사례 모으기"로 클립이 있는 다른 방송 몇 편에서 사례를 모아 주세요.')
     decisions, views, llm_label = decide_spans(spans, rows, cases, fixes, video['video_id'], out, args, params)
 
     say(f'[10/{total}] 기사 묶기 + 앞뒤 규칙')
@@ -859,16 +914,11 @@ def cmd_run(args):
         summaries = {'1단계 얼굴만': co.error_summary(face_rows), '2단계 내용 이해': co.error_summary(rows_u)}
         co.write_csv(out / 'report.csv', rows_u)
         if not args.no_learn:
-            learned = []
-            for s, (b, i) in zip(spans, views):
-                d = label_from_clips(s, matches, params['case_match_sec'])
-                if d:
-                    learned.append(make_case(video['video_id'], s, d, b, i, 'clip_match', tags_for(s, d),
-                                             date=video.get('broadcast_date')))
-            say(f'  이 방송에서 사례 {add_cases(cases_path(config), learned)}개를 사례집에 새로 넣었습니다 '
-                f'(예외 {sum(bool(c["tags"]) for c in learned)}개).')
+            harvest_cases(config, video, spans, views, matches, params)
+    changes = changes_from_stage1(seg_doc.get('segments', []), items)
     info = {'stt': tr['source'], 'vision': vision_label, 'llm': llm_label, 'cases': len(cases),
-            'fillers': len(fillers), 'rules': bool(rule_doc)}
+            'usable_cases': usable, 'fillers': len(fillers), 'rules': bool(rule_doc), 'changes': changes,
+            'humans': len(fixes)}
     (out / 'report.md').write_text(render_report(video, items, spans, decisions, summaries, info, params), encoding='utf-8')
     if args.mp4:
         say('[+] 기사별 MP4 만들기')
@@ -877,9 +927,59 @@ def cmd_run(args):
     say('==== 결과 ====')
     for name, s in summaries.items():
         say(co.summary_line(name, s).replace('**', ''))
+    say(f'1단계와 달라진 곳: 합침 {len(changes["merged"])}, 새로 자름 {len(changes["added"])}, 뺌 {len(changes["dropped"])}')
     say(f'[성공] 기사 {len(items)}개, 확인 필요 {low}곳')
     say(f'표: {out / "report.md"}')
     say(f'확인 목록: {out / "review.csv"}')
+
+
+def cmd_learn(args):
+    """클립이 있는 방송 여러 편에서 LLM 없이 사례만 빨리 모읍니다 (= 학습)."""
+    import cut_one_broadcast as co
+    config = pg.load_config(args.config if Path(args.config).exists() else None)
+    root = pg.data_root(config)
+    params = params_of(config)
+    catalog = co.step_catalog(config, root, args.program)
+    clips_by_date = Counter(v['broadcast_date'] for v in catalog['videos']
+                            if v['role'] == 'clip' and v.get('broadcast_date'))
+    shows = [v for v in catalog['videos'] if v['role'] == 'broadcast' and v.get('program') == args.program
+             and clips_by_date.get(v.get('broadcast_date'), 0) >= args.min_clips]
+    if args.videos:
+        wanted = {x.strip() for x in args.videos.split(',') if x.strip()}
+        shows = [v for v in shows if v['video_id'] in wanted]
+    have = {c['asset_id'] for c in load_cases(cases_path(config))}
+    if not args.force:
+        shows = [v for v in shows if v['video_id'] not in have]
+    shows.sort(key=lambda v: v['broadcast_date'], reverse=True)
+    shows = shows[: args.limit]
+    if not shows:
+        raise SystemExit('[실패] 사례를 모을 방송이 없습니다 (클립이 있는 방송을 이미 다 했거나 목록이 비었음).')
+    say(f'사례를 모을 방송 {len(shows)}편: ' + ', '.join(f'{v["video_id"]}({v["broadcast_date"]})' for v in shows))
+    added_total, failed = 0, []
+    for k, v in enumerate(shows, 1):
+        say('')
+        say(f'==== 방송 {k}/{len(shows)}: {v["video_id"]} {v["broadcast_date"]} (그날 클립 {clips_by_date[v["broadcast_date"]]}개) ====')
+        sub = argparse.Namespace(config=args.config, video=v['video_id'], program=args.program, stt=args.stt,
+                                 whisper_model=args.whisper_model, no_vision=not args.vision,
+                                 vision_profile=args.vision_profile, timeout=args.timeout)
+        try:
+            config_v, root_v, catalog_v, video, out_b, seg_doc, tr = co.prepare_broadcast(sub, total=9)
+            out = out_b / 'understand'
+            out.mkdir(exist_ok=True)
+            duration = float(seg_doc.get('duration_sec') or video.get('duration_sec') or 0)
+            tl = make_timeline(config_v, video, out_b, out, seg_doc, tr['segments'], duration, sub, params, 9)
+            say('[9/9] 클립 위치를 찾아 사례 만들기')
+            matches, _ = co.step_match(config_v, root_v, catalog_v, video, out_b)
+            views = [span_views(tl['rows'], s, params) for s in tl['spans']]
+            added_total += harvest_cases(config_v, video, tl['spans'], views, matches, params)
+        except SystemExit as e:
+            failed.append(v['video_id'])
+            say(f'  [건너뜀] {e}')
+    say('')
+    cases = load_cases(cases_path(config))
+    say(f'[성공] 새 사례 {added_total}개. 사례집 전체 {len(cases)}개, 방송 {len({c["asset_id"] for c in cases})}편'
+        + (f' (실패 {len(failed)}편: {", ".join(failed)})' if failed else ''))
+    say('이제 "③ 내용 이해로 자르기"를 하면 이 사례들을 예시로 같이 봅니다.')
 
 
 def cmd_filler_add(args):
@@ -942,6 +1042,18 @@ def main(argv=None):
     run.add_argument('--no-rules', action='store_true', help='앞뒤 규칙을 쓰지 않기')
     run.add_argument('--no-compare', action='store_true', help='유튜브 클립과 비교하지 않기')
     run.add_argument('--no-learn', action='store_true', help='이 방송에서 사례를 모으지 않기')
+    le = sub.add_parser('learn', help='클립이 있는 방송 여러 편에서 사례 모으기 (LLM 판단 없이)')
+    le.add_argument('--config', default=argparse.SUPPRESS)
+    le.add_argument('--program', default='8news')
+    le.add_argument('--limit', type=int, default=5, help='몇 편 (기본 5)')
+    le.add_argument('--videos', help='방송 ID를 쉼표로 (안 쓰면 클립 많은 최근 방송부터)')
+    le.add_argument('--min-clips', type=int, default=3)
+    le.add_argument('--force', action='store_true', help='이미 사례를 모은 방송도 다시')
+    le.add_argument('--vision', action='store_true', help='화면 설명도 넣기 (느림)')
+    le.add_argument('--vision-profile', default='nemotron')
+    le.add_argument('--stt', choices=['auto', 'subtitle', 'whisper'], default='auto')
+    le.add_argument('--whisper-model', default='small')
+    le.add_argument('--timeout', type=float)
     fa = sub.add_parser('filler-add', help='필러 영상 하나를 지문으로 등록')
     fa.add_argument('--config', default=argparse.SUPPRESS)
     fa.add_argument('--video', required=True)
@@ -951,7 +1063,7 @@ def main(argv=None):
     cs = sub.add_parser('cases', help='사례집 개수 보기')
     cs.add_argument('--config', default=argparse.SUPPRESS)
     args = ap.parse_args(argv)
-    {'run': cmd_run, 'filler-add': cmd_filler_add, 'cases': cmd_cases}[args.cmd](args)
+    {'run': cmd_run, 'learn': cmd_learn, 'filler-add': cmd_filler_add, 'cases': cmd_cases}[args.cmd](args)
 
 
 if __name__ == '__main__':
