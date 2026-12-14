@@ -1,14 +1,40 @@
 {
-  "order": 5,
-  "title": "⑤ 필러 영상 등록 (한 번만)",
-  "description": "방송 중간에 자주 들어가는 필러(예고, 로고, 음악 화면)를 한 번 알려 주면, 화면 지문을 저장해서 다음 방송부터 자동으로 찾습니다. 시작·끝은 방송 처음부터 몇 초인지 적습니다 (예: 10분 12초 = 612). 그 방송을 ④로 한 번 돌린 뒤에 쓰세요.",
+  "order": 4,
+  "title": "④ 필러 영상 등록 (한 번만)",
+  "description": "방송 중간에 자주 들어가는 필러(예고, 로고, 음악 화면)를 한 번 알려 주면, 화면 지문을 저장해서 다음 방송부터 자동으로 찾습니다. 시작·끝은 방송 처음부터 몇 초인지 적습니다 (예: 10분 12초 = 612). 그 방송을 ③으로 한 번 돌린 뒤에 쓰세요.",
   "button": "필러 등록",
   "script": "playlist_gold/understand_cut.py",
-  "args": ["filler-add"],
+  "args": [
+    "filler-add"
+  ],
   "fields": [
-    {"name": "video", "label": "방송 영상 ID", "type": "text", "flag": "--video", "placeholder": "예: SpML_ALR200"},
-    {"name": "start", "label": "필러 시작 (초)", "type": "text", "flag": "--start", "placeholder": "예: 612"},
-    {"name": "end", "label": "필러 끝 (초)", "type": "text", "flag": "--end", "placeholder": "예: 627"},
-    {"name": "name", "label": "필러 이름", "type": "text", "flag": "--name", "placeholder": "예: 날씨예고"}
+    {
+      "name": "video",
+      "label": "방송 영상 ID",
+      "type": "text",
+      "flag": "--video",
+      "placeholder": "예: SpML_ALR200"
+    },
+    {
+      "name": "start",
+      "label": "필러 시작 (초)",
+      "type": "text",
+      "flag": "--start",
+      "placeholder": "예: 612"
+    },
+    {
+      "name": "end",
+      "label": "필러 끝 (초)",
+      "type": "text",
+      "flag": "--end",
+      "placeholder": "예: 627"
+    },
+    {
+      "name": "name",
+      "label": "필러 이름",
+      "type": "text",
+      "flag": "--name",
+      "placeholder": "예: 날씨예고"
+    }
   ]
 }

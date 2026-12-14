@@ -321,17 +321,12 @@ def list_results():
                 'understand_mp4': len(list((d / 'understand' / 'mp4').glob('*.mp4'))),
             })
     runs.sort(key=lambda r: r['modified'], reverse=True)
-    rules = base.parent / 'rules' / 'clip_rules.md' if base else None
-    return {'folder': str(base) if base else None, 'runs': runs,
-            'rules': bool(rules and rules.is_file())}
+    return {'folder': str(base) if base else None, 'runs': runs}
 
 
 def result_path(run_id, name):
     """결과 폴더 안의 정해진 파일만 허용 (아무 파일이나 열지 못하게)."""
     base = one_test_root()
-    if base and run_id == 'rules':          # 머리·꼬리 규칙 결과 (clip_rules.py)
-        rules = base.parent / 'rules'
-        return {'folder': rules, 'clip_rules.md': rules / 'clip_rules.md'}.get(name)
     if not base or not VIDEO_ID.match(run_id or ''):
         return None
     d = base / run_id
