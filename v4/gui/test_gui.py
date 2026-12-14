@@ -108,7 +108,7 @@ class ToolTests(unittest.TestCase):
 class RealToolFilesTests(unittest.TestCase):
     def test_shipped_tool_buttons_point_to_real_scripts(self):
         tools = {t['id']: t for t in app.load_tools()}
-        self.assertEqual(set(tools), {'clip_download', 'head_tail', 'understand_cut', 'filler_add'})
+        self.assertEqual(set(tools), {'clip_download', 'head_tail', 'understand_cut', 'filler_add', 'learn_cases'})
         for t in tools.values():
             self.assertNotIn('error', t)
         cmd = app.tool_command(tools['head_tail'], {'limit': '50', 'force': True})

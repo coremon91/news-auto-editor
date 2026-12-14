@@ -173,6 +173,7 @@ python cut_one_broadcast.py --profile nemotron   # 다른 LLM 프로필
 python understand_cut.py run --video SpML_ALR200          # 방송 한 편 (1~5단계는 cut_one_broadcast.py 와 같은 것을 재사용)
 python understand_cut.py run --video SpML_ALR200 --mp4    # 기사별 MP4까지 (공통 엔딩 화면 포함)
 python understand_cut.py run --no-vision                  # 화면 설명 없이 빠르게 (말 + 앵커 얼굴만)
+python understand_cut.py learn --limit 5                  # 클립 있는 방송 5편에서 사례만 모으기 (= 학습, LLM 판단 없음)
 python understand_cut.py filler-add --video SpML_ALR200 --start 612 --end 627 --name 날씨예고
 python understand_cut.py cases                            # 사례집에 모인 사례 수
 ```
@@ -187,6 +188,9 @@ python understand_cut.py cases                            # 사례집에 모인 
 | 11 사람 확인 | 확신 0.6 미만은 `review.csv` 에 ★. "고친판단" 칸에 `새기사/같은기사/필러/빼기` 를 적고 다시 돌리면 LLM 답 대신 그대로 쓰고, 사례집에 `review` 사례로 저장 |
 | 12 학습용 | 그날 유튜브 클립이 있으면 1단계와 2단계 각각 클립과 몇 초 차이 나는지 비교하고, 클립 위치로 정답을 아는 구간을 사례집에 넣습니다 (예외 이름표 자동: 앵커 소개 없이 시작 / 기사 중간 필러 / 기사 중간 앵커 화면) |
 
+- **배우는 방법**: 사례집이 비어 있으면 LLM은 예시 없이 판단해서 1단계와 거의 같게 나오기 쉽습니다. 먼저 `learn` 으로
+  클립이 있는 다른 방송에서 사례를 모으세요. 같은 방송에서 모은 사례는 그 방송을 자를 때 쓰지 않으므로, 한 방송만
+  여러 번 돌리면 "안 배우는 것처럼" 보입니다. `report.md` 의 "1단계와 달라진 곳"과 로그의 "다른 방송 사례 ○개"로 확인합니다.
 - 실제 사용(정답 클립 없음)에서는 12단계가 없습니다. 클립은 사례와 앞뒤 규칙을 배우는 데만 씁니다.
 - 같은 방송에서 뽑은 사례는 그 방송을 자를 때 예시로 쓰지 않습니다 (정답을 미리 보는 셈이라서).
 - 필러: 1초마다 화면 지문(64점)을 만들어 두고, 등록한 필러와 평균 10점 이하로 다르면 같은 필러로 봅니다.
