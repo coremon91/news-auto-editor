@@ -28,3 +28,7 @@ __pycache__/
 *.pem
 *.key
 github_checkpoint.json
+
+# web page (web/server.py): password hash, logs
+web/web_settings.json
+web/logs/

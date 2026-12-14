@@ -7,6 +7,8 @@
 
 처음 한 번(코드를 새로 받은 뒤에도) `install.bat` 을 더블클릭해서 필요한 패키지(`requirements.txt`: faster-whisper, Silero VAD, TransNet V2 등)를 설치합니다. NVIDIA 그래픽카드가 보이면 CUDA판 torch와 `requirements-gpu.txt`도 설치합니다. 그다음 `start_gui.bat` 을 더블클릭하면 버튼 화면이 열립니다. 자세한 쉬운 설명은 [gui/GUIDE_KO.md](gui/GUIDE_KO.md).
 
+**웹 페이지 (다른 컴퓨터에서 브라우저로)**: LLM 컴퓨터에서 `web_setup.bat` 을 한 번 더블클릭하면(비밀번호·방화벽·자동 시작), 같은 망의 어느 컴퓨터든 `http://<LLM 컴퓨터 IP>:8800` 에서 방송 파일을 올리고 기사별 MP4 zip 을 받습니다. 설명은 [web/GUIDE_KO.md](web/GUIDE_KO.md).
+
 | 화면 버튼 | 하는 일 | 파일 |
 |---|---|---|
 | 1. LLM 서버 설정 | LLM 컴퓨터 주소 저장, 연결 확인 | `remote_llm/` |
