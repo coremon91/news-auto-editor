@@ -351,7 +351,7 @@ def test_learn_collects_cases_without_llm(tmp_path, monkeypatch):
         uc.main(['--config', str(config_path), 'learn'])
 
 
-def test_boundary_plan_keeps_snapped_faces_and_searches_quiet_gap():
+def test_boundary_plan_rechecks_snapped_faces_and_searches_quiet_gap():
     items = [{'start_sec': 0.0, 'end_sec': 65.5}, {'start_sec': 65.5, 'end_sec': 120.0}]
     spans = [{'start_sec': 0.0, 'end_sec': 65.5, 'sources': ['start']},
              {'start_sec': 65.5, 'end_sec': 120.0, 'sources': ['pause', 'signoff']}]
@@ -360,7 +360,7 @@ def test_boundary_plan_keeps_snapped_faces_and_searches_quiet_gap():
     mid = plan[1]
     assert mid['lo'] == 63.0 and mid['hi'] == 65.8                  # 앞 무음 시작부터 찾음
     plan = uc.boundary_plan(items, spans, {65.5}, SILENCES, P)       # 이미 화면 전환에 맞춘 얼굴 후보
-    assert plan[1]['how'] == 'keep'
+    assert plan[1] == {'time_sec': 65.5, 'lo': 65.0, 'hi': 65.8, 'how': 'search'}  # 바로 앞뒤만 다시 확인
 
 
 def test_face_boundary_searches_one_second_back():
@@ -403,3 +403,16 @@ def test_shot_change_found_on_exact_frame(tmp_path):
     for lo in (29.7, 30.0, 30.5):
         frames, first = sb.read_gray_frames(media, lo, 1.8, 10)
         assert sb.find_cut(frames, first, 10, 2.5)[:2] == (31.0, 310)
+
+
+def test_cut_inside_anchor_first_words_moves_before_talk():
+    """화면 전환을 말 시작 뒤에서 찾았던 경계 -> 다음 기사 첫마디가 앞 기사 끝에 들어감. 말 앞으로 옮김."""
+    sil = [(63.0, 65.0), (66.0, 66.1)]               # 63~65초 무음, 65초에 앵커 첫마디 시작
+    assert uc.talk_started_before(65.6, sil) == (63.0, 65.0)
+    assert uc.talk_started_before(64.0, sil) is None   # 무음 속이면 괜찮음
+    assert uc.talk_started_before(67.0, sil) == (63.0, 65.0)  # 0.1초 숨은 무음으로 안 침
+    items = [{'start_sec': 0.0, 'end_sec': 65.6}, {'start_sec': 65.6, 'end_sec': 120.0}]
+    spans = [{'start_sec': 0.0, 'end_sec': 65.6, 'sources': ['start']},
+             {'start_sec': 65.6, 'end_sec': 120.0, 'sources': ['face']}]
+    plan = uc.boundary_plan(items, spans, {65.6}, sil, P)
+    assert plan[1]['lo'] == 63.0 and plan[1]['hi'] == 65.1 and plan[1]['before_talk'] == 65.0

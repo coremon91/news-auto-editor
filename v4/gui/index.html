@@ -217,8 +217,8 @@ async function loadResults() {
     const id = esc(x.id);
     return `<div class="run-item"><b>${id}</b> <span class="hint">${when}</span><br>
       ${x.report ? `<button onclick="showReport('${id}')">예전 1단계 표</button><button onclick="openOnPC({run:'${id}',name:'report.md'})">예전 1단계 표 파일</button>` : (x.understand ? '' : '<span class="warn">아직 표가 없습니다 (끝까지 안 돌았음)</span>')}
-      ${x.mp4_count ? `<button onclick="openOnPC({run:'${id}',name:'mp4'})">MP4 폴더 열기 (${x.mp4_count}개)</button>` : ''}
-      ${x.understand ? `<br><b style="font-family:inherit">2단계</b> <button class="main" onclick="showReport('${id}','understand/report.md','${id} 2단계 표')">2단계 표 보기</button><button onclick="openOnPC({run:'${id}',name:'understand/review.csv'})">확인 목록(review.csv) 열기</button><button onclick="openOnPC({run:'${id}',name:'understand/timeline.txt'})">시간표 글 열기</button>${x.understand_mp4 ? `<button onclick="openOnPC({run:'${id}',name:'understand/mp4'})">2단계 MP4 폴더 (${x.understand_mp4}개)</button>` : ''}<br>` : ''}
+      ${x.mp4_count ? `<button onclick="openOnPC({run:'${id}',name:'mp4'})">예전 1단계 MP4 (${x.mp4_count}개, 겹침 고치기 전)</button>` : ''}
+      ${x.understand ? `<br><b style="font-family:inherit">2단계</b> <button class="main" onclick="showReport('${id}','understand/report.md','${id} 2단계 표')">2단계 표 보기</button><button onclick="openOnPC({run:'${id}',name:'understand/review.csv'})">확인 목록(review.csv) 열기</button><button onclick="openOnPC({run:'${id}',name:'understand/timeline.txt'})">시간표 글 열기</button>${x.understand_mp4 ? `<button onclick="openOnPC({run:'${id}',name:'understand/mp4'})"><b>③ 자른 MP4 폴더 (${x.understand_mp4}개)</b></button>` : ''}<br>` : ''}
       <button onclick="openOnPC({run:'${id}',name:'folder'})">폴더 열기</button>
       ${x.anchors.length ? `<div class="faces">${x.anchors.map(a => `<img title="${a} (누르면 크게 열림)" src="/api/file?run=${id}&name=${a}" onclick="openOnPC({run:'${id}',name:'${a}'})">`).join('')}<br><span class="hint">앵커 A, B 얼굴 사진입니다. 누르면 크게 열립니다.</span></div>` : ''}
     </div>`;

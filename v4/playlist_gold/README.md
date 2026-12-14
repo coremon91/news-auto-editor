@@ -34,7 +34,7 @@
 2. 패키지
 
    ```powershell
-   python -m pip install -U "yt-dlp[default]" numpy opencv-python-headless
+   v4 폴더의 install.bat 더블클릭 (= python -m pip install -U -r ..\requirements.txt, faster-whisper 포함)
    ```
 
    yt-dlp는 YouTube 처리에 JavaScript 런타임이 필요합니다. config의 `download.js_runtimes`가

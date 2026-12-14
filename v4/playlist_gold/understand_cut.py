@@ -532,7 +532,7 @@ def boundary_plan(items, spans, snapped_faces, silences, params):
     """기사 경계마다 "어디서 화면 전환을 찾을지" 정합니다 (ffmpeg 없이 시험 가능).
 
     앞 기사의 끝 = 다음 기사의 시작인 곳은 경계 하나로 봅니다 (둘이 늘 같은 프레임에서 갈라지게).
-    얼굴 후보로 이미 화면 전환에 맞춘 곳(snapped_faces)은 그대로 둡니다.
+    얼굴 후보로 이미 화면 전환에 맞춘 곳(snapped_faces)은 그 바로 앞뒤만 다시 확인합니다.
     무음 끝·끝인사 후보는 "다음 소리가 시작하는 곳"이라 화면은 그보다 먼저 바뀌어 있을 수 있어서,
     그 앞 무음 안에서 찾습니다 (무음 안이면 말이 잘리지 않음).
     돌려줌: [{time_sec, lo, hi, how}] (how = keep | search)"""
@@ -543,8 +543,20 @@ def boundary_plan(items, spans, snapped_faces, silences, params):
     for t in times:
         sp = by_start.get(t)
         sources = set(sp['sources']) if sp else set()
-        if t <= 0 or t >= last or t in snapped_faces or 'start' in sources:
+        if t <= 0 or t >= last or 'start' in sources:
             plan.append({'time_sec': t, 'lo': t, 'hi': t, 'how': 'keep'})
+            continue
+        gap = talk_started_before(t, silences)
+        if gap:
+            # 경계가 이미 시작된 말 한가운데: 다음 기사 앵커의 첫마디가 앞 기사 끝에 들어감.
+            # 그 말이 시작하기 전 무음 안에서 화면 전환을 찾습니다.
+            a, b = gap
+            plan.append({'time_sec': t, 'lo': round(max(a, b - 2.0), 3), 'hi': round(b + 0.1, 3), 'how': 'search',
+                         'before_talk': b})
+            continue
+        if t in snapped_faces:
+            # 이미 화면 전환에 맞춘 얼굴 후보도 한 번 더 확인 (예전 코드로 찾은 것은 1프레임 늦음)
+            plan.append({'time_sec': t, 'lo': round(max(0.0, t - 0.5), 3), 'hi': round(t + 0.3, 3), 'how': 'search'})
             continue
         lo = t - params['shot_search_before_sec']
         hi = t + params['shot_search_after_sec']
@@ -554,6 +566,20 @@ def boundary_plan(items, spans, snapped_faces, silences, params):
             lo = max(min(lo, a), t - 3.0)  # 무음 시작까지 (최대 3초)
         plan.append({'time_sec': t, 'lo': round(max(0.0, lo), 3), 'hi': round(hi, 3), 'how': 'search'})
     return plan
+
+
+def talk_started_before(t, silences, min_gap=0.3, look_back=6.0):
+    """t가 말(소리) 한가운데이고 그 말이 t 조금 전에 시작했으면 그 앞 무음 (a, b)를 돌려줌.
+    말 사이 짧은 숨(min_gap 미만)은 무음으로 치지 않습니다. 아니면 None."""
+    if any(a - 0.05 <= t <= b + 0.05 for a, b in silences):
+        return None  # t가 무음 속 = 말을 자르지 않음
+    before = [(a, b) for a, b in silences if b <= t and b - a >= min_gap]
+    if not before:
+        return None
+    a, b = max(before, key=lambda x: x[1])
+    if 0.15 < t - b <= look_back:
+        return (a, b)
+    return None
 
 
 def quiet_middle(t, lo, hi, silences):
@@ -584,7 +610,7 @@ def snap_items_to_frames(config, video, items, spans, seg_doc, silences, params)
     import segment_broadcast as sb
     fps = float(seg_doc.get('fps') or config['match']['video_fps'])
     snapped_faces = {round(sg['start_sec'], 3) for sg in seg_doc.get('segments', []) if sg.get('cut_score') is not None}
-    moved, counts = {}, {'keep': 0, 'shot': 0, 'quiet': 0, 'none': 0}
+    moved, how, counts = {}, {}, {'keep': 0, 'shot': 0, 'quiet': 0, 'none': 0}
     for p in boundary_plan(items, spans, snapped_faces, silences, params):
         t = p['time_sec']
         if p['how'] == 'keep':
@@ -597,16 +623,26 @@ def snap_items_to_frames(config, video, items, spans, seg_doc, silences, params)
             found = sb.find_cut(frames, first, fps, params['shot_min_ratio'])
         except RuntimeError as e:
             say(f'  {fmt_time(t)} 화면 읽기 실패: {str(e)[:120]}')
+        if found and p.get('before_talk') is not None and found[0] > p['before_talk'] + 0.1:
+            found = None  # 말이 시작한 뒤의 화면 전환은 버림
         if found:
             moved[t] = found[0]
             counts['shot'] += 1
+            how[t] = '화면 전환'
         else:
             q = quiet_middle(t, p['lo'], p['hi'], silences)
+            if p.get('before_talk') is not None and q == t:
+                q = round(p['before_talk'] - 0.1, 3)  # 최소한 말 시작 바로 앞
             moved[t] = q
             counts['quiet' if q != t else 'none'] += 1
+            how[t] = '무음 가운데' if q != t else '못 찾음(그대로)'
     say(f'  경계 {sum(counts.values())}곳: 이미 맞춤 {counts["keep"]}, 화면 전환에 맞춤 {counts["shot"]}, '
         f'무음 가운데로 {counts["quiet"]}, 그대로 {counts["none"]}')
-    return apply_boundaries(items, moved)
+    out = apply_boundaries(items, moved)
+    for it in out:
+        it['start_how'] = how.get(it['raw_start_sec'], '그대로')
+        it['end_how'] = how.get(it['raw_end_sec'], '그대로')
+    return out
 
 
 # ================================================================ 5. 사람 확인 (review.csv)
@@ -864,6 +900,13 @@ def render_report(video, items, spans, decisions, summaries, info, params):
         lines.append(f'| {it["item_no"]} | {fmt_time(it["start_sec"])} | {fmt_time(it["end_sec"])} | '
                      f'{it["end_sec"] - it["start_sec"]:.0f}초 | {(it["title"] or "").replace("|", "/")} | '
                      f'{it["confidence"]:.2f}{" ★" if it["needs_review"] else ""} | {exc} | {"; ".join(it["notes"])} |')
+    if any('raw_start_sec' in it for it in items):
+        lines += ['', '## 기사 경계 (화면이 바뀌는 프레임에 맞춤)', '',
+                  '- 후보 = 처음 찾은 시각, 최종 = 실제로 자른 시각. 앞 기사 끝과 다음 기사 시작은 같은 프레임입니다.', '',
+                  '| # | 시작 후보 → 최종 | 어떻게 | 끝 후보 → 최종 | 어떻게 |', '|---|---|---|---|---|']
+        for it in items:
+            lines.append(f'| {it["item_no"]} | {it["raw_start_sec"]:.2f} → {it["start_sec"]:.3f} | {it.get("start_how", "")} | '
+                         f'{it["raw_end_sec"]:.2f} → {it["end_sec"]:.3f} | {it.get("end_how", "")} |')
     if low:
         lines += ['', '## 사람이 봐 주세요 (확신 낮음)', '',
                   'review.csv 를 엑셀로 열고 ★ 줄의 "고친판단" 칸에 새기사 / 같은기사 / 필러 / 빼기 중 하나를 적어 저장한 뒤 다시 돌리면 그대로 씁니다.', '']
