@@ -49,7 +49,10 @@ DEFAULTS = {
     'edge_fps': 10,  # 그 구간을 1초에 몇 장 볼지
     'card_diff': 12.0,  # 화면 차이(0~255 평균)가 이보다 작으면 같은 화면
     'card_min_sec': 0.3,  # 이보다 짧으면 공통 화면이 아님
+    'card_floor': 6.0,  # 이 차이보다 작으면 늘 같은 화면으로 봄 (인코딩 잡음 허용)
+    'card_stop_frames': 3,  # 다른 화면이 이만큼 연달아 나와야 엔딩이 끝난 것으로 봄
     'card_min_share': 0.6,  # 클립의 이만큼 이상에 있어야 공통 화면
+    'max_tail_silence_sec': 2.0,  # 끝 무음 규칙이 이보다 길면 엔딩을 덜 뺀 것으로 보고 이 값으로 줄임
     # 앞쪽 공통 화면은 기본으로 찾지 않습니다: 같은 앵커·같은 스튜디오 화면이 비슷해서
     # 앵커 소개 부분을 공통 화면으로 잘못 볼 수 있습니다. 필요하면 config에서 true로.
     'detect_head_card': False,
@@ -165,14 +168,23 @@ def card_lengths(seqs, step, params):
     for x in seqs:
         n = min(len(x), len(template))
         diffs = [float(np.abs(x[k] - template[k]).mean()) for k in range(n)]
-        # the card's own frames differ only by encoding noise; stop where the difference jumps
-        # well above that noise (and never accept a difference above card_diff)
-        limit = min(params['card_diff'], 5 * float(np.median(diffs[:5] or [0])) + 0.5)
-        run = 0
-        for d in diffs:
+        # The card's own frames differ only by encoding noise; the clip body differs a lot.
+        # The very last frames are often a still picture (almost no noise), so the limit has a
+        # floor (card_floor): without it, ordinary noise later in the card ended the card early
+        # and the rest of the card was counted as "end silence" (owner saw +5 s, 2026-12-14).
+        # One odd frame does not end the card either: it ends at the first of card_stop_frames
+        # frames in a row above the limit.
+        noise = float(np.median(diffs[:5] or [0]))
+        limit = min(params['card_diff'], max(params['card_floor'], 5 * noise + 0.5))
+        run, over = 0, 0
+        for k, d in enumerate(diffs):
             if d >= limit:
-                break
-            run += 1
+                over += 1
+                if over >= params['card_stop_frames']:
+                    break
+            else:
+                over = 0
+                run = k + 1
         sec = run * step
         lengths.append(round(sec, 3) if sec >= params['card_min_sec'] else 0.0)
     have = [v for v in lengths if v > 0]
@@ -196,15 +208,21 @@ def describe(values):
     }
 
 
-def build_rules(rows, min_samples=5, cards=None):
-    """Measurements -> rules. Each number is the median of the clips (p25~p75 = usual range)."""
+def build_rules(rows, min_samples=5, cards=None, max_tail=None):
+    """Measurements -> rules. Each number is the median of the clips (p25~p75 = usual range).
+
+    When the clips share an end card, the tail numbers use only clips where that card was found
+    (in the others the card would be counted as silence). A tail rule above max_tail means the
+    card was not fully removed; it is cut down to max_tail and flagged."""
     cards = cards or {}
     ok = [r for r in rows if r.get('status') == 'ok']
-    so = [r for r in ok if r['ending'] == 'signoff']
-    other = [r for r in ok if r['ending'] != 'signoff']
+    has_card = ((cards.get('tail') or {}).get('card_sec') or 0) > 0
+    tail_rows = [r for r in ok if r.get('tail_card_sec')] if has_card else ok
+    so = [r for r in tail_rows if r['ending'] == 'signoff']
+    other = [r for r in tail_rows if r['ending'] != 'signoff']
     stats = {
         'head_silence_sec': describe([r['head_silence_sec'] for r in ok]),
-        'tail_silence_sec': describe([r['tail_silence_sec'] for r in ok]),
+        'tail_silence_sec': describe([r['tail_silence_sec'] for r in tail_rows]),
         'tail_silence_signoff_sec': describe([r['tail_silence_sec'] for r in so]),
         'tail_silence_other_sec': describe([r['tail_silence_sec'] for r in other]),
         'signoff_to_end_sec': describe([r['signoff_to_end_sec'] for r in so]),
@@ -230,8 +248,16 @@ def build_rules(rows, min_samples=5, cards=None):
         'end_card_sec': (cards.get('tail') or {}).get('card_sec') or 0.0,
         'end_card_file': (cards.get('tail') or {}).get('file'),
     }
+    capped = {}
+    if max_tail is not None:
+        for key in ('tail_silence_signoff_sec', 'tail_silence_other_sec'):
+            if rules[key] is not None and rules[key] > max_tail:
+                capped[key] = rules[key]
+                rules[key] = max_tail
     return {
         'clips_measured': len(ok),
+        'clips_without_end_card': len(ok) - len(tail_rows),
+        'tail_capped_from': capped,
         'clips_signoff': len(so),
         'enough_data': head is not None,
         'rules': rules,
@@ -327,6 +353,15 @@ def render_md(result, params):
             f'- 기사 시작: 첫 소리보다 **{r["head_silence_sec"]}초** 앞에서 자릅니다.',
             f'- 기사 끝: 마지막 소리 뒤 **{r["tail_silence_other_sec"]}초**에서 자릅니다.',
         ]
+        for key, value in (result.get('tail_capped_from') or {}).items():
+            rows.append(
+                f'- 주의: 끝 무음이 {value}초로 너무 길게 나왔습니다. 엔딩 화면을 다 빼지 못한 것 같아 '
+                f'{r[key]}초로 줄였습니다. rules\\end_card.mp4가 엔딩 전체인지 확인해 주세요.'
+            )
+        if result.get('clips_without_end_card'):
+            rows.append(
+                f'- 엔딩을 찾지 못한 클립 {result["clips_without_end_card"]}개는 끝 무음 계산에서 뺐습니다.'
+            )
         if r.get('end_card_file'):
             rows.append(
                 f'- 끝에 공통 엔딩 화면 **{r["end_card_sec"]}초**({r["end_card_file"]})를 붙입니다.'
@@ -514,7 +549,8 @@ def cmd_summarize(config, params):
     doc = pg.read_json(root / 'rules' / 'clip_measurements.json')
     if doc.get('schema_version') != SCHEMA_MEASURE:
         raise SystemExit('예전 형식의 측정 파일입니다. 먼저 python clip_rules.py measure 를 다시 실행하세요.')
-    result = build_rules(doc['clips'], params['min_samples'], doc.get('cards'))
+    result = build_rules(doc['clips'], params['min_samples'], doc.get('cards'),
+                         params['max_tail_silence_sec'])
     out = {
         'schema_version': SCHEMA_RULES,
         'generated_at': pg.now(),
