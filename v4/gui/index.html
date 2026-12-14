@@ -74,41 +74,25 @@
     <small class="path" id="envpath"></small>
   </section>
 
-  <!-- 2. 방송 한 편 자르기 -->
-  <section class="card" id="cut">
-    <h2><span class="num">2</span>방송 한 편 자르기</h2>
-    <p class="hint">방송 하나를 내려받아 기사별로 자르고, 유튜브 클립과 비교한 표를 만듭니다. 오래 걸립니다(수십 분). 중간에 멈춰도 다시 누르면 이어서 합니다.</p>
-    <div id="pgwarn"></div>
-    <label>방송 영상 ID 또는 유튜브 주소 (비워 두면 자동으로 고릅니다)</label>
-    <input type="text" id="video" placeholder="예: l8kl_k2YpoY">
-    <div class="row">
-      <div><label>방송 종류 (자동으로 고를 때)</label>
-        <select id="program"><option value="8news">8뉴스 (저녁)</option><option value="morningwide">모닝와이드 (아침)</option></select></div>
-      <div><label>자막</label>
-        <select id="stt"><option value="auto">자동 (유튜브 자막 먼저)</option><option value="subtitle">유튜브 자막만</option><option value="whisper">음성 인식(whisper)</option></select></div>
-    </div>
-    <div class="check"><input type="checkbox" id="mp4" checked><span>기사별 MP4 파일도 만들기</span></div>
-    <div class="check"><input type="checkbox" id="no_llm"><span>LLM 없이 얼굴 규칙만 쓰기 (LLM 서버가 꺼져 있을 때)</span></div>
-    <div class="check"><input type="checkbox" id="no_rules"><span>클립에서 배운 앞뒤 규칙 쓰지 않기 (4번 ②를 했어도 안 쓰고 싶을 때)</span></div>
-    <button class="main" onclick="runAction('cut_one', cutForm())">자르기 시작</button>
-  </section>
-
-  <!-- 3. 재생목록 -->
-  <section class="card" id="pl">
-    <h2><span class="num">3</span>재생목록 (필요할 때만)</h2>
-    <p class="hint">2번이 알아서 그날 방송만 내려받으니 보통은 안 눌러도 됩니다. 영상 목록을 새로 만들거나 여러 편을 한꺼번에 받을 때 씁니다.</p>
-    <button onclick="runAction('playlist_list')">영상 목록 새로 만들기</button>
-    <div class="row" style="align-items:flex-end">
-      <div><label>재생목록마다 몇 개 받을까요? (비우면 전부)</label><input type="text" id="limit" placeholder="예: 3"></div>
-      <button style="flex:0 0 auto" onclick="runAction('playlist_download', {limit: v('limit')})">영상 내려받기</button>
-    </div>
-  </section>
-
-  <!-- 4. 추가 도구 (gui/tools/*.json 에서 자동으로 생김) -->
+  <!-- 2. 준비와 자르기 (gui/tools/*.json 에서 자동으로 생김) -->
   <section class="card" id="tools">
-    <h2><span class="num">4</span>머리·꼬리 규칙 (추가 도구)</h2>
-    <p class="hint">유튜브 클립에서 "앞뒤를 어떻게 자르는지" 배웁니다. ①을 한 번 한 다음 ②를 누르세요. 한 번 해 두면 2번 자르기가 그 규칙을 저절로 씁니다.</p>
+    <h2><span class="num">2</span>준비와 자르기</h2>
+    <p class="hint">위에서부터 차례로 합니다. ①②③은 준비(배우기), ④가 실제로 방송을 자르는 버튼입니다. ①②③은 한 번 해 두면 다시 안 해도 됩니다.</p>
+    <div id="pgwarn"></div>
     <div id="toolbox"></div>
+  </section>
+
+  <!-- 3. 재생목록 (가끔) -->
+  <section class="card" id="pl">
+    <details>
+      <summary><b>3. 재생목록 한꺼번에 받기 (보통은 안 씀, 눌러서 열기)</b></summary>
+      <p class="hint">①과 ④가 필요한 영상만 알아서 받습니다. 영상 목록을 새로 만들거나 여러 편을 한꺼번에 받을 때만 씁니다.</p>
+      <button onclick="runAction('playlist_list')">영상 목록 새로 만들기</button>
+      <div class="row" style="align-items:flex-end">
+        <div><label>재생목록마다 몇 개 받을까요? (비우면 전부)</label><input type="text" id="limit" placeholder="예: 3"></div>
+        <button style="flex:0 0 auto" onclick="runAction('playlist_download', {limit: v('limit')})">영상 내려받기</button>
+      </div>
+    </details>
   </section>
 </div>
 
@@ -178,9 +162,6 @@ async function loadModels() {
   else say('llmmsg', r.error, 'bad');
 }
 
-// ---------- 2. 자르기
-function cutForm() { return {video:v('video'), program:$('program').value, stt:$('stt').value, mp4:$('mp4').checked, no_llm:$('no_llm').checked, no_rules:$('no_rules').checked}; }
-
 // ---------- 작업 실행 / 로그
 async function runAction(name, form) {
   const r = await post('/api/run/' + name, form);
@@ -238,7 +219,7 @@ async function loadResults() {
     const when = new Date(x.modified*1000).toLocaleString('ko-KR');
     const id = esc(x.id);
     return `<div class="run-item"><b>${id}</b> <span class="hint">${when}</span><br>
-      ${x.report ? `<button class="main" onclick="showReport('${id}')">표 보기</button><button onclick="openOnPC({run:'${id}',name:'report.md'})">표 파일 열기</button>` : '<span class="warn">아직 표가 없습니다 (끝까지 안 돌았음)</span>'}
+      ${x.report ? `<button onclick="showReport('${id}')">예전 1단계 표</button><button onclick="openOnPC({run:'${id}',name:'report.md'})">예전 1단계 표 파일</button>` : (x.understand ? '' : '<span class="warn">아직 표가 없습니다 (끝까지 안 돌았음)</span>')}
       ${x.mp4_count ? `<button onclick="openOnPC({run:'${id}',name:'mp4'})">MP4 폴더 열기 (${x.mp4_count}개)</button>` : ''}
       ${x.understand ? `<br><b style="font-family:inherit">2단계</b> <button class="main" onclick="showReport('${id}','understand/report.md','${id} 2단계 표')">2단계 표 보기</button><button onclick="openOnPC({run:'${id}',name:'understand/review.csv'})">확인 목록(review.csv) 열기</button><button onclick="openOnPC({run:'${id}',name:'understand/timeline.txt'})">시간표 글 열기</button>${x.understand_mp4 ? `<button onclick="openOnPC({run:'${id}',name:'understand/mp4'})">2단계 MP4 폴더 (${x.understand_mp4}개)</button>` : ''}<br>` : ''}
       <button onclick="openOnPC({run:'${id}',name:'folder'})">폴더 열기</button>

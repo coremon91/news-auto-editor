@@ -1,13 +1,60 @@
 {
   "order": 4,
-  "title": "④ 내용 이해로 자르기 (2단계)",
-  "description": "방송을 '시간표 글'(말 + 화면 설명)로 바꾸고, LLM이 구간마다 새 기사 / 같은 기사 / 필러 / 빼기를 판단합니다. 비슷한 과거 사례도 같이 봅니다. 자신 없는 곳은 결과 폴더의 review.csv 에 ★로 표시되고, '고친판단' 칸을 채워 다시 돌리면 그대로 쓰고 다음부터 배웁니다. 결과는 오른쪽 '결과 보기'의 [2단계 표 보기].",
+  "title": "④ 내용 이해로 자르기 (실제로 자르는 버튼)",
+  "description": "방송 한 편을 내려받아 1단계(앵커 얼굴·무음으로 자를 후보 찾기)와 2단계(LLM이 말과 화면을 읽고 새 기사 / 같은 기사 / 필러 / 빼기 판단)를 하고, ② 규칙으로 앞뒤를 다듬습니다. 유튜브 클립이 있으면 몇 초 차이 나는지 표도 만듭니다. 자신 없는 곳은 review.csv 에 ★. 결과는 오른쪽 '결과 보기'의 [2단계 표 보기]. 중간에 멈춰도 다시 누르면 이어서 합니다.",
   "button": "내용 이해로 자르기 시작",
   "script": "playlist_gold/understand_cut.py",
-  "args": ["run"],
+  "args": [
+    "run"
+  ],
   "fields": [
-    {"name": "video", "label": "방송 영상 ID (비우면 클립 많은 최근 8뉴스)", "type": "text", "flag": "--video", "placeholder": "예: SpML_ALR200"},
-    {"name": "no_vision", "label": "화면 설명 끄기 (빠르게, 말과 앵커 얼굴만 봄)", "type": "checkbox", "flag": "--no-vision"},
-    {"name": "mp4", "label": "기사별 MP4도 만들기", "type": "checkbox", "flag": "--mp4"}
+    {
+      "name": "video",
+      "label": "방송 영상 ID (비우면 클립 많은 최근 8뉴스)",
+      "type": "text",
+      "flag": "--video",
+      "placeholder": "예: SpML_ALR200"
+    },
+    {
+      "name": "program",
+      "label": "방송 종류 (방송 ID를 비웠을 때 어느 쪽에서 고를지: 8news=저녁 8뉴스, morningwide=아침 모닝와이드)",
+      "type": "select",
+      "flag": "--program",
+      "options": [
+        "8news",
+        "morningwide"
+      ],
+      "default": "8news"
+    },
+    {
+      "name": "stt",
+      "label": "자막 (auto=유튜브 자막 먼저, subtitle=유튜브 자막만, whisper=음성 인식)",
+      "type": "select",
+      "flag": "--stt",
+      "options": [
+        "auto",
+        "subtitle",
+        "whisper"
+      ],
+      "default": "auto"
+    },
+    {
+      "name": "no_vision",
+      "label": "화면 설명 끄기 (빠르게. 지금은 이걸 켜고 쓰세요)",
+      "type": "checkbox",
+      "flag": "--no-vision"
+    },
+    {
+      "name": "mp4",
+      "label": "기사별 MP4도 만들기",
+      "type": "checkbox",
+      "flag": "--mp4"
+    },
+    {
+      "name": "no_rules",
+      "label": "② 규칙 쓰지 않기 (앞뒤를 다듬지 않고 비교만 할 때)",
+      "type": "checkbox",
+      "flag": "--no-rules"
+    }
   ]
 }

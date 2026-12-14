@@ -417,30 +417,6 @@ def start_action(name, form):
                 raise ValueError('개수는 숫자로 적어 주세요.')
             args += ['--limit', limit]
         JOB.start('재생목록 영상 내려받기', py(PG / 'collect_playlists.py', *args), PG)
-    elif name == 'cut_one':
-        args = []
-        video = clean_value(form.get('video'))
-        if video:
-            m = re.search(r'(?:v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{11})', video)
-            video = m.group(1) if m else video
-            if not VIDEO_ID.match(video):
-                raise ValueError('영상 ID 모양이 이상합니다. 예: l8kl_k2YpoY 또는 유튜브 주소 전체')
-            args += ['--video', video]
-        program = form.get('program') or '8news'
-        if program not in ('8news', 'morningwide'):
-            raise ValueError('방송 종류가 이상합니다.')
-        args += ['--program', program]
-        stt = form.get('stt') or 'auto'
-        if stt not in ('auto', 'subtitle', 'whisper'):
-            raise ValueError('자막 방식이 이상합니다.')
-        args += ['--stt', stt]
-        if form.get('mp4'):
-            args.append('--mp4')
-        if form.get('no_llm'):
-            args.append('--no-llm')
-        if form.get('no_rules'):
-            args.append('--no-rules')
-        JOB.start('방송 한 편 자르기', py(PG / 'cut_one_broadcast.py', *args), PG)
     elif name.startswith('tool:'):
         tool = next((t for t in load_tools() if t['id'] == name[5:]), None)
         if tool is None or tool.get('error'):

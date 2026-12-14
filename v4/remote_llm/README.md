@@ -142,7 +142,9 @@ LLM_NEMOTRON_PORT=8081
 
 그리고 명령 끝에 `--profile nemotron` 을 붙이면 그 서버로 갑니다. 모델별 세부 설정(생각 과정 끄기 등)이 필요하면 `llm_config.example.json`을 `llm_config.json`으로 복사해서 씁니다. 이 파일에는 **비밀을 적지 않습니다**.
 
-### B-4. 1개 구간만 시험으로 컷편집 판단 받기
+### B-4. (옛 방식, 지금은 안 씀) 1개 구간만 시험으로 컷편집 판단 받기
+
+> 2026-12-14 정리: `infer_remote.py` 는 11월 검수 도구와 함께 `v4\archive\` 로 옮겼습니다. 지금 자르기는 화면의 ④ 버튼(`playlist_gold\understand_cut.py`)이 합니다. 아래 B-4, B-5는 기록용입니다.
 
 자막(STT) 입력 파일이 이미 있어야 합니다 (`runs\baseline_20261103\inputs\l8kl_k2YpoY.json`).
 
@@ -153,7 +155,7 @@ python infer_remote.py --asset l8kl_k2YpoY --methods B --max-clips 1
 **성공하면 보이는 것:** `"stage": "clip_complete" ... "parse_error": null` 줄과 마지막 `"stage": "done"`.
 결과 파일은 `v4\runs\remote_qwen\predictions\B\l8kl_k2YpoY.json` 에 생깁니다.
 
-### B-5. 방송 전체 돌리기
+### B-5. (옛 방식) 방송 전체 돌리기
 
 ```powershell
 python infer_remote.py --asset l8kl_k2YpoY --methods B

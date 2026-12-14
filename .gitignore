@@ -7,8 +7,8 @@ __pycache__/
 dist/
 build/
 output/
-samples/*.mp4
-samples/*.wav
+archive/shin/samples/*.mp4
+archive/shin/samples/*.wav
 .DS_Store
 .whisper/
 *.pt
