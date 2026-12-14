@@ -772,7 +772,7 @@ def render_report(video, items, spans, decisions, summaries, info, params):
               f'- 뺀 곳 {len(ch.get("dropped", []))}개 (필러·인사 등): '
               + (', '.join(fmt_time(t) for t in ch.get('dropped', [])) or '없음'), '']
     if not any(ch.get(k) for k in ('merged', 'added', 'dropped')):
-        lines += ['> 1단계와 기사 시작이 모두 같습니다. 예시 사례가 없으면 이렇게 되기 쉽습니다 ("⑤ 사례 모으기"를 먼저).', '']
+        lines += ['> 1단계와 기사 시작이 모두 같습니다. 예시 사례가 없으면 이렇게 되기 쉽습니다 ("③ 사례 모으기"를 먼저).', '']
     lines += ['## 기사', '', '| # | 시작 | 끝 | 길이 | 제목 | 확신 | 예외 | 메모 |', '|---|---|---|---|---|---|---|---|']
     for it in items:
         exc = ', '.join(EXCEPTION_KO.get(e, e) for e in it['exceptions'])
@@ -875,7 +875,7 @@ def cmd_run(args):
     say(f'  사례집 {len(cases)}개 (이 방송 말고 다른 방송 사례 {usable}개를 예시로 씀), 사람이 고친 곳 {len(fixes)}개')
     if not usable:
         say('  주의: 예시로 쓸 사례가 없어서 LLM이 기본 설명만 보고 판단합니다. 1단계와 거의 같게 나올 수 있어요.')
-        say('        먼저 "⑤ 사례 모으기"로 클립이 있는 다른 방송 몇 편에서 사례를 모아 주세요.')
+        say('        먼저 "③ 사례 모으기"로 클립이 있는 다른 방송 몇 편에서 사례를 모아 주세요.')
     decisions, views, llm_label = decide_spans(spans, rows, cases, fixes, video['video_id'], out, args, params)
 
     say(f'[10/{total}] 기사 묶기 + 앞뒤 규칙')
@@ -979,7 +979,7 @@ def cmd_learn(args):
     cases = load_cases(cases_path(config))
     say(f'[성공] 새 사례 {added_total}개. 사례집 전체 {len(cases)}개, 방송 {len({c["asset_id"] for c in cases})}편'
         + (f' (실패 {len(failed)}편: {", ".join(failed)})' if failed else ''))
-    say('이제 "③ 내용 이해로 자르기"를 하면 이 사례들을 예시로 같이 봅니다.')
+    say('이제 "④ 내용 이해로 자르기"를 하면 이 사례들을 예시로 같이 봅니다.')
 
 
 def cmd_filler_add(args):

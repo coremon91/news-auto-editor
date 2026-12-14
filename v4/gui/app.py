@@ -373,6 +373,8 @@ def load_tools():
         elif not script.is_file():
             t['error'] = f'아직 파일이 없습니다: {t["script"]}'
         tools.append(t)
+    # 버튼 순서: JSON 의 "order" (작은 것이 위), 없으면 파일 이름 순
+    tools.sort(key=lambda t: (t.get('order', 999) if isinstance(t.get('order'), int) else 999, t['id']))
     return tools
 
 
