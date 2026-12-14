@@ -28,27 +28,27 @@
     },
     {
       "name": "stt",
-      "label": "자막 (whisper=소리를 직접 글자로, 정확하지만 느림 / auto=유튜브 자막 먼저 / subtitle=유튜브 자막만)",
+      "label": "자막 (auto=그래픽카드 있는 LLM 컴퓨터면 whisper, 없으면 유튜브 자막 / whisper=항상 whisper, 그래픽카드 없으면 아주 느림 / subtitle=유튜브 자막만)",
       "type": "select",
       "flag": "--stt",
       "options": [
-        "whisper",
         "auto",
+        "whisper",
         "subtitle"
       ],
-      "default": "whisper"
+      "default": "auto"
     },
     {
       "name": "whisper_model",
-      "label": "whisper 크기 (small=빠름, medium=중간, large-v3-turbo=가장 정확·느림)",
+      "label": "whisper 크기 (large-v3-turbo=가장 정확, 그래픽카드용 / medium / small=CPU에서 그나마 빠름)",
       "type": "select",
       "flag": "--whisper-model",
       "options": [
-        "small",
+        "large-v3-turbo",
         "medium",
-        "large-v3-turbo"
+        "small"
       ],
-      "default": "small"
+      "default": "large-v3-turbo"
     },
     {
       "name": "no_vision",

@@ -5,14 +5,14 @@
 
 ## 쓰는 법
 
-처음 한 번(코드를 새로 받은 뒤에도) `install.bat` 을 더블클릭해서 필요한 패키지(faster-whisper 포함, `requirements.txt`)를 설치합니다. 그다음 `start_gui.bat` 을 더블클릭하면 버튼 화면이 열립니다. 자세한 쉬운 설명은 [gui/GUIDE_KO.md](gui/GUIDE_KO.md).
+처음 한 번(코드를 새로 받은 뒤에도) `install.bat` 을 더블클릭해서 필요한 패키지(`requirements.txt`: faster-whisper, Silero VAD, TransNet V2 등)를 설치합니다. NVIDIA 그래픽카드가 보이면 CUDA판 torch와 `requirements-gpu.txt`도 설치합니다. 그다음 `start_gui.bat` 을 더블클릭하면 버튼 화면이 열립니다. 자세한 쉬운 설명은 [gui/GUIDE_KO.md](gui/GUIDE_KO.md).
 
 | 화면 버튼 | 하는 일 | 파일 |
 |---|---|---|
 | 1. LLM 서버 설정 | LLM 컴퓨터 주소 저장, 연결 확인 | `remote_llm/` |
 | ① 클립 내려받기 | 유튜브 기사 클립 받기 (배우기 재료) | `playlist_gold/collect_playlists.py` |
 | ② 사례 모으기 | "여기서 새 기사" 정답 사례 모으기 | `playlist_gold/understand_cut.py learn` |
-| ③ 내용 이해로 자르기 | 1단계 후보 + 2단계 LLM 판단 → 경계를 화면 전환 프레임에 맞춰 기사별 자르기 | `playlist_gold/understand_cut.py run` |
+| ③ 내용 이해로 자르기 | 1단계 후보 + 2단계 LLM 판단(목차) → 가위: 말과 말 사이 틈(Silero VAD) 안의 화면 전환(TransNet V2)에서 자르기 | `playlist_gold/understand_cut.py run`, `playlist_gold/boundary_tools.py` |
 | ④ 필러 영상 등록 | 자주 나오는 예고·로고 화면 알려 주기 | `playlist_gold/understand_cut.py filler-add` |
 
 클립에서 앞뒤 규칙을 재던 단계(`clip_rules.py`)는 2026-12-14에 화면에서 뺐습니다. 기사 경계는 규칙 대신 실제 화면이 바뀌는 프레임에 맞춥니다.

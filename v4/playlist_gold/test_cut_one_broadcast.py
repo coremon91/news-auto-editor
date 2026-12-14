@@ -289,26 +289,59 @@ def test_build_rules_caps_long_tail_and_skips_clips_without_card():
     assert '너무 길게' in cr.render_md(out, cr.DEFAULTS)
 
 
-def test_whisper_falls_back_to_cpu_when_gpu_fails():
-    import cut_one_broadcast as co
-
+def _fake_whisper(fail_on_gpu, made, calls, stop_after=None):
     class Piece:
-        def __init__(self, s):
-            self.start, self.end, self.text = s, s + 1, f'말 {s}'
+        def __init__(self, t):
+            self.start, self.end, self.text = t, t + 10, f'말 {t}'
 
-    made = []
+    class Info:
+        duration = 100.0
 
     class FakeModel:
-        def __init__(self, name, device, compute_type):
-            made.append(device)
+        def __init__(self, name, device, compute_type, cpu_threads):
+            made.append((device, compute_type))
             self.device = device
 
-        def transcribe(self, media, language, vad_filter):
-            def gen():
-                if self.device != 'cpu':
-                    raise RuntimeError('Library cublas64_12.dll is not found')
-                yield from (Piece(i) for i in range(3))
-            return gen(), None
+        def transcribe(self, media, **opts):
+            calls.append(opts)
+            start = int(opts.get('clip_timestamps', [0])[0])
 
-    pieces = list(co.whisper_pieces(FakeModel, 'small', 'x.mp4'))
-    assert made == ['auto', 'cpu'] and [p.start for p in pieces] == [0, 1, 2]
+            def gen():
+                if fail_on_gpu and self.device != 'cpu':
+                    raise RuntimeError('Library cublas64_12.dll is not found')
+                for t in range(start, 100, 10):
+                    if stop_after is not None and t >= stop_after:
+                        raise KeyboardInterrupt
+                    yield Piece(t)
+            return gen(), Info()
+    return FakeModel
+
+
+def test_whisper_falls_back_to_cpu_and_shows_progress(tmp_path, monkeypatch, capsys):
+    import cut_one_broadcast as co
+    monkeypatch.setattr(co, 'whisper_device', lambda: ('cuda', 'float16'))
+    made, calls = [], []
+    ticks = iter(range(0, 10000, 5))
+    segs = co.whisper_segments(_fake_whisper(True, made, calls), 'small', 'x.mp4', tmp_path / 'p.json',
+                               report_every=30, now=lambda: next(ticks))
+    assert made == [('cuda', 'float16'), ('cpu', 'int8')]
+    assert [x['start_sec'] for x in segs] == list(range(0, 100, 10))
+    out = capsys.readouterr().out
+    assert 'CPU로 합니다' in out and '/ 1:40 (' in out and '남은 시간' in out
+
+
+def test_whisper_resumes_from_partial(tmp_path, monkeypatch):
+    import pytest
+
+    import cut_one_broadcast as co
+    monkeypatch.setattr(co, 'whisper_device', lambda: ('cpu', 'int8'))
+    partial = tmp_path / 'p.json'
+    made, calls = [], []
+    with pytest.raises(KeyboardInterrupt):  # 중간에 멈춤 (창을 닫았거나 [멈추기])
+        co.whisper_segments(_fake_whisper(False, made, calls, stop_after=60), 'small', 'x.mp4', partial,
+                            report_every=10)
+    assert partial.exists()
+    calls.clear()
+    segs = co.whisper_segments(_fake_whisper(False, made, calls), 'small', 'x.mp4', partial, report_every=10)
+    assert calls[0].get('clip_timestamps') == [60]          # 저장된 마지막 줄 끝(60초)부터 이어서
+    assert [x['start_sec'] for x in segs] == list(range(0, 100, 10))

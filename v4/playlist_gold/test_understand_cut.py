@@ -351,40 +351,6 @@ def test_learn_collects_cases_without_llm(tmp_path, monkeypatch):
         uc.main(['--config', str(config_path), 'learn'])
 
 
-def test_boundary_plan_rechecks_snapped_faces_and_searches_quiet_gap():
-    items = [{'start_sec': 0.0, 'end_sec': 65.5}, {'start_sec': 65.5, 'end_sec': 120.0}]
-    spans = [{'start_sec': 0.0, 'end_sec': 65.5, 'sources': ['start']},
-             {'start_sec': 65.5, 'end_sec': 120.0, 'sources': ['pause', 'signoff']}]
-    plan = uc.boundary_plan(items, spans, set(), SILENCES, P)
-    assert [p['how'] for p in plan] == ['keep', 'search', 'keep']   # 0초, 경계, 방송 끝
-    mid = plan[1]
-    assert mid['lo'] == 63.0 and mid['hi'] == 65.8                  # 앞 무음 시작부터 찾음
-    plan = uc.boundary_plan(items, spans, {65.5}, SILENCES, P)       # 이미 화면 전환에 맞춘 얼굴 후보
-    assert plan[1] == {'time_sec': 65.5, 'lo': 65.0, 'hi': 65.8, 'how': 'search'}  # 바로 앞뒤만 다시 확인
-
-
-def test_face_boundary_searches_one_second_back():
-    items = [{'start_sec': 0.0, 'end_sec': 32.0}, {'start_sec': 32.0, 'end_sec': 40.0}]
-    spans = [{'start_sec': 0.0, 'end_sec': 32.0, 'sources': ['start']},
-             {'start_sec': 32.0, 'end_sec': 40.0, 'sources': ['face', 'pause']}]
-    plan = uc.boundary_plan(items, spans, set(), [(30.0, 32.0)], P)
-    assert plan[1]['lo'] == 30.5 and plan[1]['hi'] == 32.3
-
-
-def test_apply_boundaries_never_overlap():
-    items = [{'start_sec': 0.0, 'end_sec': 50.0}, {'start_sec': 50.0, 'end_sec': 90.0},
-             {'start_sec': 95.0, 'end_sec': 120.0}]
-    out = uc.apply_boundaries(items, {50.0: 49.2, 90.0: 96.0})
-    assert out[0]['end_sec'] == out[1]['start_sec'] == 49.2
-    assert out[1]['end_sec'] <= out[2]['start_sec']
-    assert out[0]['raw_end_sec'] == 50.0
-
-
-def test_quiet_middle_when_no_shot_change():
-    assert uc.quiet_middle(65.5, 63.0, 65.8, SILENCES) == 64.25
-    assert uc.quiet_middle(30.0, 29.0, 30.3, SILENCES) == 30.0
-
-
 def test_shot_change_found_on_exact_frame(tmp_path):
     """화면이 31.0초에 바뀌면 31.0초(310번 프레임)를 찾아야 함 (예전엔 1프레임 늦은 31.1초)."""
     import shutil
@@ -405,14 +371,46 @@ def test_shot_change_found_on_exact_frame(tmp_path):
         assert sb.find_cut(frames, first, 10, 2.5)[:2] == (31.0, 310)
 
 
-def test_cut_inside_anchor_first_words_moves_before_talk():
-    """화면 전환을 말 시작 뒤에서 찾았던 경계 -> 다음 기사 첫마디가 앞 기사 끝에 들어감. 말 앞으로 옮김."""
-    sil = [(63.0, 65.0), (66.0, 66.1)]               # 63~65초 무음, 65초에 앵커 첫마디 시작
-    assert uc.talk_started_before(65.6, sil) == (63.0, 65.0)
-    assert uc.talk_started_before(64.0, sil) is None   # 무음 속이면 괜찮음
-    assert uc.talk_started_before(67.0, sil) == (63.0, 65.0)  # 0.1초 숨은 무음으로 안 침
-    items = [{'start_sec': 0.0, 'end_sec': 65.6}, {'start_sec': 65.6, 'end_sec': 120.0}]
-    spans = [{'start_sec': 0.0, 'end_sec': 65.6, 'sources': ['start']},
-             {'start_sec': 65.6, 'end_sec': 120.0, 'sources': ['face']}]
-    plan = uc.boundary_plan(items, spans, {65.6}, sil, P)
-    assert plan[1]['lo'] == 63.0 and plan[1]['hi'] == 65.1 and plan[1]['before_talk'] == 65.0
+def test_find_gap_between_last_and_first_words():
+    import boundary_tools as bt
+    speech = [(10.0, 63.0), (65.0, 70.0), (70.4, 90.0)]   # 63~65초 = 기사 사이 틈, 70~70.4 = 앵커 숨
+    assert bt.find_gap(65.6, speech) == (63.0, 65.0)       # 앵커가 이미 말하는 중 -> 그 말 앞 틈
+    assert bt.find_gap(64.0, speech) == (63.0, 65.0)       # 틈 안
+    assert bt.find_gap(70.2, speech) == (70.0, 70.4)       # 틈 안이면 그 틈
+    assert bt.find_gap(80.0, speech) is None               # 3초 안에 틈 없음
+
+
+def test_choose_cut_prefers_shot_inside_gap_else_middle():
+    import boundary_tools as bt
+    speech = [(10.0, 63.0), (65.0, 90.0)]
+    asked = []
+
+    def shot(lo, hi):
+        asked.append((lo, hi))
+        return (64.2, 0.9) if lo == 63.0 else None
+    assert bt.choose_cut(65.6, speech, shot) == (64.2, '틈 안 화면 전환', (63.0, 65.0))
+    assert asked == [(63.0, 65.0)]                          # 틈 안에서만 찾음
+    assert bt.choose_cut(65.6, speech, lambda lo, hi: None)[:2] == (64.0, '틈 가운데')
+    assert bt.choose_cut(80.0, speech, lambda lo, hi: None)[:2] == (80.0, '그대로 (틈·전환 없음)')
+
+
+def test_speech_from_silences_ignores_short_breaths():
+    import boundary_tools as bt
+    assert bt.speech_from_silences([(5.0, 9.5), (20.0, 20.1)], 30.0) == [(0.0, 5.0), (9.5, 30.0)]
+
+
+def test_apply_boundaries_never_overlap():
+    items = [{'start_sec': 0.0, 'end_sec': 50.0}, {'start_sec': 50.0, 'end_sec': 90.0},
+             {'start_sec': 95.0, 'end_sec': 120.0}]
+    out = uc.apply_boundaries(items, {50.0: 49.2, 90.0: 96.0})
+    assert out[0]['end_sec'] == out[1]['start_sec'] == 49.2
+    assert out[1]['end_sec'] <= out[2]['start_sec']
+    assert out[0]['raw_end_sec'] == 50.0
+
+
+def test_vision_only_near_boundaries():
+    spans = [{'start_sec': 0.0}, {'start_sec': 100.0}, {'start_sec': 300.0}]
+    times = uc.vision_times(spans, 600.0, 6.0, 2.0)
+    assert times == [0.0, 2.0, 4.0, 6.0, 94.0, 96.0, 98.0, 100.0, 102.0, 104.0, 106.0,
+                     294.0, 296.0, 298.0, 300.0, 302.0, 304.0, 306.0]   # 600초를 3초마다면 200장
+

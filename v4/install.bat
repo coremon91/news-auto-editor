@@ -1,7 +1,8 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-rem Installs the Python packages AUTO_CUT needs (including faster-whisper). Double-click to run.
+rem Installs the Python packages AUTO_CUT needs. Double-click to run.
+rem With an NVIDIA card (the LLM PC) it installs the CUDA versions (whisper/TransNet on the GPU).
 set "PY=%~dp0.venv-test\Scripts\python.exe"
 if exist "%PY%" goto install
 set "PY=%~dp0.venv\Scripts\python.exe"
@@ -17,19 +18,29 @@ if not exist "%PY%" (
 :install
 echo Using python: "%PY%"
 "%PY%" -m pip install -U pip
+where nvidia-smi >nul 2>nul
+if errorlevel 1 goto cpu
+echo [INFO] NVIDIA graphics card found: installing the CUDA (GPU) versions.
+"%PY%" -m pip install -U torch --index-url https://download.pytorch.org/whl/cu128
+if errorlevel 1 goto failed
+"%PY%" -m pip install -U -r "%~dp0requirements-gpu.txt"
+if errorlevel 1 goto failed
+goto rest
+:cpu
+echo [INFO] No NVIDIA graphics card: installing the CPU versions (fine for testing).
+"%PY%" -m pip install torch
+if errorlevel 1 goto failed
+:rest
 "%PY%" -m pip install -U -r "%~dp0requirements.txt"
-if errorlevel 1 (
-  echo.
-  echo [FAILED] Something went wrong. Take a photo of this window and send it.
-  pause
-  exit /b 1
-)
-"%PY%" -c "import faster_whisper, ctranslate2, cv2, yt_dlp; print(); print(\"[OK] All installed. faster-whisper\", faster_whisper.__version__)"
-if errorlevel 1 (
-  echo [FAILED] Installed, but a package does not load. Take a photo of this window and send it.
-  pause
-  exit /b 1
-)
+if errorlevel 1 goto failed
+"%PY%" -c "import faster_whisper, cv2, yt_dlp, torch, silero_vad, transnetv2_pytorch; print(); print(\"[OK] All installed. GPU:\", torch.cuda.is_available())"
+if errorlevel 1 goto failed
 echo.
-echo The first speech-to-text run downloads the whisper model once (small = about 0.5 GB).
+echo The first whisper run downloads its model once (large-v3-turbo = about 1.6 GB).
 pause
+exit /b 0
+:failed
+echo.
+echo [FAILED] Something went wrong. Take a photo of this window and send it.
+pause
+exit /b 1
