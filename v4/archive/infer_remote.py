@@ -28,16 +28,16 @@ import sys
 import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent          # v4/archive (옛 11월 도구 모음)
 V4 = HERE.parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(V4 / 'remote_llm'))
 from llm_client import LLMError, RemoteLLM, extract_json, load_settings  # noqa: E402
 
 SHARED_NAMES = {'now', 'read', 'write', 'parse', 'stitch'}
 SHARED_ASSIGNS = {'PROMPT', 'KINDS'}
 
 
-def load_shared(path=V4 / 'infer_qwen.py'):
+def load_shared(path=HERE / 'infer_qwen.py'):
     """Pull PROMPT/KINDS and pure helper functions out of infer_qwen.py without importing torch."""
     tree = ast.parse(Path(path).read_text(encoding='utf-8-sig'))
     body = []

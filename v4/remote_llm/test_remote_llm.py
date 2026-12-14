@@ -15,6 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / 'archive'))  # infer_remote.py 는 옛 도구라 archive 로 옮김
 import check_llm  # noqa: E402
 import infer_remote  # noqa: E402
 from llm_client import LLMError, RemoteLLM, extract_json, load_settings, normalize_base_url  # noqa: E402
