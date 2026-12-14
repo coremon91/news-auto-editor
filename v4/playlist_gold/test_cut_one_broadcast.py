@@ -255,3 +255,35 @@ def test_mp4_command_appends_end_card():
     assert 'end.mp4' in cmd and '[v0][a0][v1][a1]concat=n=2:v=1:a=1' in graph
     plain = co.mp4_command('ffmpeg', 'b.mp4', 10.0, 50.0, 'o.mp4', (1280, 720))
     assert '-filter_complex' not in plain
+
+
+def test_card_lengths_still_last_frames_do_not_cut_card_short():
+    # 2026-12-14: the last frames are a still picture (noise ~0), the rest of the card has
+    # normal encoding noise (~3). The old limit (5 x noise) ended the card after 0.5 s and the
+    # rest of the card became "+5 s end silence".
+    rng = np.random.default_rng(1)
+    card = rng.integers(0, 255, (60, 36, 64)).astype(np.float32)  # 6 s card
+    seqs = []
+    for _ in range(6):
+        noise = np.concatenate([rng.normal(0, 0.05, (5, 36, 64)), rng.normal(0, 3.5, (55, 36, 64))])
+        body = rng.integers(0, 255, (40, 36, 64)).astype(np.float32)
+        x = np.concatenate([card + noise, body])
+        x[20] += 40  # one odd frame inside the card
+        seqs.append(x)
+    lengths, sec = cr.card_lengths(seqs, 0.1, cr.DEFAULTS)
+    assert sec == 6.0 and all(v == 6.0 for v in lengths)
+
+
+def test_build_rules_caps_long_tail_and_skips_clips_without_card():
+    base = {'status': 'ok', 'head_silence_sec': 0.4, 'head_black_sec': 0, 'tail_black_sec': 0,
+            'ending': 'x', 'signoff_to_end_sec': None}
+    rows = [dict(base, tail_silence_sec=5.0, tail_card_sec=0.5) for _ in range(5)]
+    rows += [dict(base, tail_silence_sec=9.0, tail_card_sec=0.0)]
+    out = cr.build_rules(rows, 5, {'tail': {'card_sec': 0.5, 'file': 'end_card.mp4'}}, 2.0)
+    assert out['clips_without_end_card'] == 1
+    assert out['rules']['tail_silence_other_sec'] == 2.0
+    assert out['tail_capped_from'] == {
+        'tail_silence_signoff_sec': 5.0,
+        'tail_silence_other_sec': 5.0,
+    }
+    assert '너무 길게' in cr.render_md(out, cr.DEFAULTS)
