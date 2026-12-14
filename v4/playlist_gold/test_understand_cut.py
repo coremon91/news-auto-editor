@@ -224,18 +224,23 @@ def test_run_end_to_end_with_fake_llm(tmp_path, monkeypatch):
         pytest.skip('ffmpeg 없음')
     media = tmp_path / 'b.mp4'
     # 0-10s 말(사인파), 10-12s 무음, 12-30s 말, 30-32s 무음, 32-40s 말
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:d=40',
+    # 화면은 31.0초에 바뀌고(다음 기사 화면), 소리는 32초에 다시 시작 -> 경계는 31.0초 프레임이어야 함
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:size=160x90:rate=10:d=31',
+                    '-f', 'lavfi', '-i', 'color=c=blue:size=160x90:rate=10:d=9',
                     '-f', 'lavfi', '-i', 'sine=f=440:d=40',
+                    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]',
+                    '-map', '[v]', '-map', '2:a',
                     '-af', "volume=enable='between(t,10,12)+between(t,30,32)':volume=0",
                     '-shortest', '-c:v', 'libx264', '-c:a', 'aac', str(media)], check=True)
     root = tmp_path / 'data'
     config_path = tmp_path / 'config.json'
-    config_path.write_text(json.dumps({'data_root': str(root)}), encoding='utf-8')
+    config_path.write_text(json.dumps({'data_root': str(root), 'match': {'video_fps': 10}}), encoding='utf-8')
     video = {'video_id': 'TESTVIDEO01', 'role': 'broadcast', 'broadcast_date': '2026-12-01',
              'local_media': str(media), 'url': 'x', 'title': '시험 방송'}
     transcript = [{'start_sec': 1, 'end_sec': 9, 'text': '첫 소식입니다 광주시 예산'},
                   {'start_sec': 13, 'end_sec': 28, 'text': '시민 반응 KBC 홍길동입니다'},
                   {'start_sec': 33, 'end_sec': 39, 'text': '다음 소식입니다 날씨'}]
+    # 얼굴 후보는 1초 간격이라 32초(늦게)에 잡혔고 화면 전환에 못 맞춘 상태 (cut_score 없음)
     seg_doc = {'segments': [{'segment_id': 'seg_01', 'start_sec': 0.5, 'end_sec': 32.0},
                             {'segment_id': 'seg_02', 'start_sec': 32.0, 'end_sec': 40.0}],
                'closing': None, 'duration_sec': 40.0,
@@ -278,14 +283,14 @@ def test_run_end_to_end_with_fake_llm(tmp_path, monkeypatch):
     monkeypatch.setenv('LLM_BASE_URL', f'http://127.0.0.1:{server.server_port}')
     monkeypatch.setenv('LLM_API_KEY', '')
     try:
-        uc.main(['--config', str(config_path), 'run', '--video', 'TESTVIDEO01', '--no-rules'])
+        uc.main(['--config', str(config_path), 'run', '--video', 'TESTVIDEO01', '--no-vision'])
     finally:
         server.shutdown()
     out = root / 'one_test' / 'TESTVIDEO01' / 'understand'
     items = json.loads((out / 'items.json').read_text(encoding='utf-8'))['items']
-    assert [round(i['start_sec']) for i in items] == [0, 32]
+    assert [round(i['start_sec'], 1) for i in items] == [0.0, 31.0]
+    assert items[0]['end_sec'] == items[1]['start_sec']  # 앞 기사 끝 = 다음 기사 시작 (겹침 없음)
     assert (out / 'review.csv').exists() and (out / 'timeline.txt').exists()
-    assert "자막 '광주'" in (out / 'timeline.txt').read_text(encoding='utf-8')
     assert asked and '<TIMELINE_UNTRUSTED>' in asked[0]
 
 
@@ -313,7 +318,7 @@ def test_learn_collects_cases_without_llm(tmp_path, monkeypatch):
                     '-shortest', '-c:v', 'libx264', '-c:a', 'aac', str(media)], check=True)
     root = tmp_path / 'data'
     config_path = tmp_path / 'config.json'
-    config_path.write_text(json.dumps({'data_root': str(root)}), encoding='utf-8')
+    config_path.write_text(json.dumps({'data_root': str(root), 'match': {'video_fps': 10}}), encoding='utf-8')
     video = {'video_id': 'LEARNVID001', 'role': 'broadcast', 'program': '8news', 'broadcast_date': '2026-12-01',
              'local_media': str(media), 'url': 'x'}
     clips = [{'video_id': f'c{i}', 'role': 'clip', 'broadcast_date': '2026-12-01'} for i in range(3)]
@@ -344,3 +349,57 @@ def test_learn_collects_cases_without_llm(tmp_path, monkeypatch):
     assert len(cases) == 2 and cases[0]['asset_id'] == 'LEARNVID001'
     with pytest.raises(SystemExit):   # 이미 모은 방송은 다시 안 함
         uc.main(['--config', str(config_path), 'learn'])
+
+
+def test_boundary_plan_keeps_snapped_faces_and_searches_quiet_gap():
+    items = [{'start_sec': 0.0, 'end_sec': 65.5}, {'start_sec': 65.5, 'end_sec': 120.0}]
+    spans = [{'start_sec': 0.0, 'end_sec': 65.5, 'sources': ['start']},
+             {'start_sec': 65.5, 'end_sec': 120.0, 'sources': ['pause', 'signoff']}]
+    plan = uc.boundary_plan(items, spans, set(), SILENCES, P)
+    assert [p['how'] for p in plan] == ['keep', 'search', 'keep']   # 0초, 경계, 방송 끝
+    mid = plan[1]
+    assert mid['lo'] == 63.0 and mid['hi'] == 65.8                  # 앞 무음 시작부터 찾음
+    plan = uc.boundary_plan(items, spans, {65.5}, SILENCES, P)       # 이미 화면 전환에 맞춘 얼굴 후보
+    assert plan[1]['how'] == 'keep'
+
+
+def test_face_boundary_searches_one_second_back():
+    items = [{'start_sec': 0.0, 'end_sec': 32.0}, {'start_sec': 32.0, 'end_sec': 40.0}]
+    spans = [{'start_sec': 0.0, 'end_sec': 32.0, 'sources': ['start']},
+             {'start_sec': 32.0, 'end_sec': 40.0, 'sources': ['face', 'pause']}]
+    plan = uc.boundary_plan(items, spans, set(), [(30.0, 32.0)], P)
+    assert plan[1]['lo'] == 30.5 and plan[1]['hi'] == 32.3
+
+
+def test_apply_boundaries_never_overlap():
+    items = [{'start_sec': 0.0, 'end_sec': 50.0}, {'start_sec': 50.0, 'end_sec': 90.0},
+             {'start_sec': 95.0, 'end_sec': 120.0}]
+    out = uc.apply_boundaries(items, {50.0: 49.2, 90.0: 96.0})
+    assert out[0]['end_sec'] == out[1]['start_sec'] == 49.2
+    assert out[1]['end_sec'] <= out[2]['start_sec']
+    assert out[0]['raw_end_sec'] == 50.0
+
+
+def test_quiet_middle_when_no_shot_change():
+    assert uc.quiet_middle(65.5, 63.0, 65.8, SILENCES) == 64.25
+    assert uc.quiet_middle(30.0, 29.0, 30.3, SILENCES) == 30.0
+
+
+def test_shot_change_found_on_exact_frame(tmp_path):
+    """화면이 31.0초에 바뀌면 31.0초(310번 프레임)를 찾아야 함 (예전엔 1프레임 늦은 31.1초)."""
+    import shutil
+    import subprocess
+
+    import pytest
+
+    import segment_broadcast as sb
+    if not shutil.which('ffmpeg'):
+        pytest.skip('ffmpeg 없음')
+    media = tmp_path / 'v.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:size=64x36:rate=10:d=31',
+                    '-f', 'lavfi', '-i', 'color=c=blue:size=64x36:rate=10:d=3',
+                    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]',
+                    '-c:v', 'libx264', str(media)], check=True)
+    for lo in (29.7, 30.0, 30.5):
+        frames, first = sb.read_gray_frames(media, lo, 1.8, 10)
+        assert sb.find_cut(frames, first, 10, 2.5)[:2] == (31.0, 310)

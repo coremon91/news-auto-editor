@@ -1,13 +1,32 @@
 {
-  "order": 3,
-  "title": "③ 사례 모으기 (= 학습, ④보다 먼저)",
-  "description": "유튜브 클립이 있는 8뉴스 방송 여러 편에서 '여기서 새 기사 시작 / 여기는 같은 기사' 정답 사례를 모읍니다. LLM 판단 없이 클립 위치로만 만들어서 빠릅니다. 사례가 쌓여야 ④ 내용 이해로 자르기가 예시를 보고 1단계와 다르게 자를 수 있습니다. 이미 모은 방송은 건너뜁니다.",
+  "order": 2,
+  "title": "② 사례 모으기 (= 학습, ③보다 먼저)",
+  "description": "유튜브 클립이 있는 8뉴스 방송 여러 편에서 '여기서 새 기사 시작 / 여기는 같은 기사' 정답 사례를 모읍니다. LLM 판단 없이 클립 위치로만 만들어서 빠릅니다. 사례가 쌓여야 ③ 내용 이해로 자르기가 예시를 보고 1단계와 다르게 자를 수 있습니다. 이미 모은 방송은 건너뜁니다.",
   "button": "사례 모으기 시작",
   "script": "playlist_gold/understand_cut.py",
-  "args": ["learn"],
+  "args": [
+    "learn"
+  ],
   "fields": [
-    {"name": "limit", "label": "방송 몇 편에서 모을까요?", "type": "text", "flag": "--limit", "default": "5"},
-    {"name": "videos", "label": "방송 ID를 직접 고르기 (쉼표로, 비우면 자동)", "type": "text", "flag": "--videos", "placeholder": "예: SpML_ALR200,l8kl_k2YpoY"},
-    {"name": "vision", "label": "화면 설명도 넣기 (느림)", "type": "checkbox", "flag": "--vision"}
+    {
+      "name": "limit",
+      "label": "방송 몇 편에서 모을까요?",
+      "type": "text",
+      "flag": "--limit",
+      "default": "5"
+    },
+    {
+      "name": "videos",
+      "label": "방송 ID를 직접 고르기 (쉼표로, 비우면 자동)",
+      "type": "text",
+      "flag": "--videos",
+      "placeholder": "예: SpML_ALR200,l8kl_k2YpoY"
+    },
+    {
+      "name": "vision",
+      "label": "화면 설명도 넣기 (느림)",
+      "type": "checkbox",
+      "flag": "--vision"
+    }
   ]
 }

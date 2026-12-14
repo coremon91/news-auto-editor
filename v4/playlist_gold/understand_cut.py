@@ -17,7 +17,7 @@ r"""2단계: 내용을 이해해서 자르기. 방송을 "시간표 글"로 바�
   8    시간표 글: 말 + 화면 설명 + 앵커 얼굴 + 필러 + 무음을 시각 순서로 합침 (timeline.txt)
   9    LLM 판단: 후보 사이 구간마다 "새 기사 / 같은 기사 / 필러 / 빼기" + 확신(0~1)
        비슷한 과거 사례(예외 포함)를 사례집에서 찾아 예시로 같이 보여 줌
-  10   기사 묶기 + 앞뒤 규칙(앞 무음, 끝 무음, 공통 엔딩 화면)은 코드로 정확히
+  10   기사 묶기 + 경계를 화면이 바뀌는 프레임에 맞춤 (앞 기사 끝 = 다음 기사 시작, 겹치지 않음)
   11   확신 낮은 곳은 review.csv에 ★ 표시. "고친판단" 칸을 채우고 다시 돌리면 그대로 쓰고 사례집에 저장
   12   (학습 때만) 유튜브 클립과 비교 + 이 방송에서 사례를 뽑아 사례집에 추가
 
@@ -76,6 +76,9 @@ DEFAULTS = {
     'filler_hash_bits': 10,       # 필러 지문 1장당 다른 점 허용 (64점 중)
     'filler_min_sec': 3,
     'case_match_sec': 2.5,        # 클립 시작과 이만큼 안이면 "여기서 새 기사"
+    'shot_search_before_sec': 1.5,  # 경계를 화면 전환에 맞출 때 앞쪽으로 찾는 길이 (얼굴은 1초 간격이라 최대 1초 늦음)
+    'shot_search_after_sec': 0.3,   # 뒤쪽으로 찾는 길이
+    'shot_min_ratio': 2.5,          # 화면 전환이 평소 흔들림보다 이만큼 커야 전환으로 봄
 }
 SOURCE_RANK = {'start': 0, 'face': 0, 'face_closing': 1, 'filler': 1, 'no_talk': 2, 'signoff': 2, 'pause': 3}
 
@@ -524,6 +527,88 @@ def assemble(spans, decisions, review_below):
     return out
 
 
+# ================================================================ 4-1. 경계를 프레임에 맞추기
+def boundary_plan(items, spans, snapped_faces, silences, params):
+    """기사 경계마다 "어디서 화면 전환을 찾을지" 정합니다 (ffmpeg 없이 시험 가능).
+
+    앞 기사의 끝 = 다음 기사의 시작인 곳은 경계 하나로 봅니다 (둘이 늘 같은 프레임에서 갈라지게).
+    얼굴 후보로 이미 화면 전환에 맞춘 곳(snapped_faces)은 그대로 둡니다.
+    무음 끝·끝인사 후보는 "다음 소리가 시작하는 곳"이라 화면은 그보다 먼저 바뀌어 있을 수 있어서,
+    그 앞 무음 안에서 찾습니다 (무음 안이면 말이 잘리지 않음).
+    돌려줌: [{time_sec, lo, hi, how}] (how = keep | search)"""
+    by_start = {round(sp['start_sec'], 3): sp for sp in spans}
+    times = sorted({round(t, 3) for it in items for t in (it['start_sec'], it['end_sec'])})
+    last = round(spans[-1]['end_sec'], 3) if spans else 0.0
+    plan = []
+    for t in times:
+        sp = by_start.get(t)
+        sources = set(sp['sources']) if sp else set()
+        if t <= 0 or t >= last or t in snapped_faces or 'start' in sources:
+            plan.append({'time_sec': t, 'lo': t, 'hi': t, 'how': 'keep'})
+            continue
+        lo = t - params['shot_search_before_sec']
+        hi = t + params['shot_search_after_sec']
+        quiet = [(a, b) for a, b in silences if a - 0.3 <= t <= b + 0.3]
+        if quiet and not (sources & {'face', 'face_closing'}):
+            a, _ = max(quiet)
+            lo = max(min(lo, a), t - 3.0)  # 무음 시작까지 (최대 3초)
+        plan.append({'time_sec': t, 'lo': round(max(0.0, lo), 3), 'hi': round(hi, 3), 'how': 'search'})
+    return plan
+
+
+def quiet_middle(t, lo, hi, silences):
+    """화면 전환을 못 찾았을 때: 창 안의 무음 가운데 (말을 자르지 않는 곳). 없으면 t 그대로."""
+    best = None
+    for a, b in silences:
+        a2, b2 = max(a, lo), min(b, hi)
+        if b2 - a2 > 0.05 and (best is None or b2 - a2 > best[1] - best[0]):
+            best = (a2, b2)
+    return round((best[0] + best[1]) / 2, 3) if best else t
+
+
+def apply_boundaries(items, moved):
+    """moved: {옛 시각: 새 시각}. 시작·끝을 옮기고, 앞 기사 끝이 다음 기사 시작을 넘지 않게 합니다."""
+    out = []
+    for it in items:
+        s0, e0 = round(it['start_sec'], 3), round(it['end_sec'], 3)
+        s1, e1 = moved.get(s0, s0), moved.get(e0, e0)
+        out.append({**it, 'start_sec': s1, 'end_sec': e1, 'raw_start_sec': s0, 'raw_end_sec': e0})
+    for a, b in zip(out, out[1:]):
+        if a['end_sec'] > b['start_sec']:
+            a['end_sec'] = b['start_sec']
+    return out
+
+
+def snap_items_to_frames(config, video, items, spans, seg_doc, silences, params):
+    """기사 시작·끝을 실제 화면이 바뀌는 프레임에 맞춥니다."""
+    import segment_broadcast as sb
+    fps = float(seg_doc.get('fps') or config['match']['video_fps'])
+    snapped_faces = {round(sg['start_sec'], 3) for sg in seg_doc.get('segments', []) if sg.get('cut_score') is not None}
+    moved, counts = {}, {'keep': 0, 'shot': 0, 'quiet': 0, 'none': 0}
+    for p in boundary_plan(items, spans, snapped_faces, silences, params):
+        t = p['time_sec']
+        if p['how'] == 'keep':
+            counts['keep'] += 1
+            continue
+        found = None
+        try:
+            frames, first = sb.read_gray_frames(video['local_media'], p['lo'], p['hi'] - p['lo'], fps,
+                                                config['tools']['ffmpeg'])
+            found = sb.find_cut(frames, first, fps, params['shot_min_ratio'])
+        except RuntimeError as e:
+            say(f'  {fmt_time(t)} 화면 읽기 실패: {str(e)[:120]}')
+        if found:
+            moved[t] = found[0]
+            counts['shot'] += 1
+        else:
+            q = quiet_middle(t, p['lo'], p['hi'], silences)
+            moved[t] = q
+            counts['quiet' if q != t else 'none'] += 1
+    say(f'  경계 {sum(counts.values())}곳: 이미 맞춤 {counts["keep"]}, 화면 전환에 맞춤 {counts["shot"]}, '
+        f'무음 가운데로 {counts["quiet"]}, 그대로 {counts["none"]}')
+    return apply_boundaries(items, moved)
+
+
 # ================================================================ 5. 사람 확인 (review.csv)
 REVIEW_FIELDS = ['확인', 'span_id', '시작', '끝', '시작초', 'LLM판단', '확신', '제목', '이유', '앞부분 말', '고친판단', '메모']
 
@@ -757,7 +842,7 @@ def render_report(video, items, spans, decisions, summaries, info, params):
         f'- 자막: {info["stt"]} / 화면 설명: {info["vision"] or "사용 안 함"} / 판단 LLM: {info["llm"]}',
         f'- 자르기 후보 {len(spans)}곳 → 기사 {len(items)}개. 사람 확인 필요 {len(low)}곳 (review.csv 의 ★)',
         f'- 사례집: 전체 {info["cases"]}개 중 예시로 쓸 수 있던 것(다른 방송) {info["usable_cases"]}개 / 사람이 고친 곳 {info["humans"]}개 / 찾은 필러: {info["fillers"]}개',
-        f'- 앞뒤 규칙: {"적용" if info["rules"] else "사용 안 함"}', '',
+        '- 기사 경계: 화면이 바뀌는 프레임에 맞춤 (앞 기사 끝 = 다음 기사 시작, 겹치지 않음)', '',
     ]
     if summaries:
         import cut_one_broadcast as co
@@ -772,7 +857,7 @@ def render_report(video, items, spans, decisions, summaries, info, params):
               f'- 뺀 곳 {len(ch.get("dropped", []))}개 (필러·인사 등): '
               + (', '.join(fmt_time(t) for t in ch.get('dropped', [])) or '없음'), '']
     if not any(ch.get(k) for k in ('merged', 'added', 'dropped')):
-        lines += ['> 1단계와 기사 시작이 모두 같습니다. 예시 사례가 없으면 이렇게 되기 쉽습니다 ("③ 사례 모으기"를 먼저).', '']
+        lines += ['> 1단계와 기사 시작이 모두 같습니다. 예시 사례가 없으면 이렇게 되기 쉽습니다 ("② 사례 모으기"를 먼저).', '']
     lines += ['## 기사', '', '| # | 시작 | 끝 | 길이 | 제목 | 확신 | 예외 | 메모 |', '|---|---|---|---|---|---|---|---|']
     for it in items:
         exc = ', '.join(EXCEPTION_KO.get(e, e) for e in it['exceptions'])
@@ -850,7 +935,7 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
                                           'rows': rows, 'spans': spans, 'fillers': fillers})
     say(f'  {len(rows)}줄: {out / "timeline.txt"}')
 
-    return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label}
+    return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label, 'silences': silences}
 
 
 def cmd_run(args):
@@ -875,19 +960,12 @@ def cmd_run(args):
     say(f'  사례집 {len(cases)}개 (이 방송 말고 다른 방송 사례 {usable}개를 예시로 씀), 사람이 고친 곳 {len(fixes)}개')
     if not usable:
         say('  주의: 예시로 쓸 사례가 없어서 LLM이 기본 설명만 보고 판단합니다. 1단계와 거의 같게 나올 수 있어요.')
-        say('        먼저 "③ 사례 모으기"로 클립이 있는 다른 방송 몇 편에서 사례를 모아 주세요.')
+        say('        먼저 "② 사례 모으기"로 클립이 있는 다른 방송 몇 편에서 사례를 모아 주세요.')
     decisions, views, llm_label = decide_spans(spans, rows, cases, fixes, video['video_id'], out, args, params)
 
-    say(f'[10/{total}] 기사 묶기 + 앞뒤 규칙')
+    say(f'[10/{total}] 기사 묶기 + 경계를 화면 전환 프레임에 맞추기')
     items = assemble(spans, decisions, params['review_below'])
-    rule_doc = None
-    if not args.no_rules:
-        import clip_rules as cr
-        rule_doc = cr.load_rules(config)
-        if rule_doc:
-            items = co.apply_clip_rules(config, video, items, rule_doc['rules'], out_b, cr)
-        else:
-            say('  규칙 파일이 없어서 앞뒤는 후보 위치 그대로 둡니다 (② 머리·꼬리 규칙 재기를 먼저 하면 좋아요).')
+    items = snap_items_to_frames(config, video, items, spans, seg_doc, tl['silences'], params)
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
                                        'llm': llm_label, 'vision': vision_label, 'items': items})
@@ -917,12 +995,12 @@ def cmd_run(args):
             harvest_cases(config, video, spans, views, matches, params)
     changes = changes_from_stage1(seg_doc.get('segments', []), items)
     info = {'stt': tr['source'], 'vision': vision_label, 'llm': llm_label, 'cases': len(cases),
-            'usable_cases': usable, 'fillers': len(fillers), 'rules': bool(rule_doc), 'changes': changes,
+            'usable_cases': usable, 'fillers': len(fillers), 'changes': changes,
             'humans': len(fixes)}
     (out / 'report.md').write_text(render_report(video, items, spans, decisions, summaries, info, params), encoding='utf-8')
     if args.mp4:
         say('[+] 기사별 MP4 만들기')
-        co.step_mp4(config, video, items, out, rule_doc['rules'] if rule_doc else None)
+        co.step_mp4(config, video, items, out, None)
     say('')
     say('==== 결과 ====')
     for name, s in summaries.items():
@@ -979,7 +1057,7 @@ def cmd_learn(args):
     cases = load_cases(cases_path(config))
     say(f'[성공] 새 사례 {added_total}개. 사례집 전체 {len(cases)}개, 방송 {len({c["asset_id"] for c in cases})}편'
         + (f' (실패 {len(failed)}편: {", ".join(failed)})' if failed else ''))
-    say('이제 "④ 내용 이해로 자르기"를 하면 이 사례들을 예시로 같이 봅니다.')
+    say('이제 "③ 내용 이해로 자르기"를 하면 이 사례들을 예시로 같이 봅니다.')
 
 
 def cmd_filler_add(args):
@@ -1039,7 +1117,6 @@ def main(argv=None):
     run.add_argument('--no-vision', action='store_true', help='화면 설명 없이 (빠름)')
     run.add_argument('--timeout', type=float)
     run.add_argument('--mp4', action='store_true', help='기사별 MP4도 만들기')
-    run.add_argument('--no-rules', action='store_true', help='앞뒤 규칙을 쓰지 않기')
     run.add_argument('--no-compare', action='store_true', help='유튜브 클립과 비교하지 않기')
     run.add_argument('--no-learn', action='store_true', help='이 방송에서 사례를 모으지 않기')
     le = sub.add_parser('learn', help='클립이 있는 방송 여러 편에서 사례 모으기 (LLM 판단 없이)')

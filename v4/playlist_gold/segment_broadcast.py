@@ -128,9 +128,12 @@ def read_gray_frames(video, start_sec, duration_sec, fps, ffmpeg='ffmpeg', size=
     seek = max(0.0, (first_index - 0.5) / fps)  # half a frame early so first_index is kept
     w, h = size
     cmd = [pg.find_tool(ffmpeg), '-nostdin', '-v', 'error', '-ss', f'{seek:.6f}', '-i', str(video),
-           '-t', f'{duration_sec:.3f}', '-an', '-vf', f'scale={w}:{h},format=gray',
-           '-f', 'rawvideo', '-']
-    proc = subprocess.run(cmd, capture_output=True)
+           '-t', f'{duration_sec:.3f}', '-an', '-vf', f'scale={w}:{h},format=gray']
+    # passthrough: 프레임을 그대로 (기본값은 0초를 채우려고 첫 프레임을 한 번 더 넣어서
+    # 찾은 화면 전환이 1프레임 늦어졌음 -> 앞 기사 끝에 다음 기사 첫 프레임이 들어감)
+    proc = subprocess.run(cmd + ['-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True)
+    if proc.returncode and b'fps_mode' in proc.stderr:  # 아주 옛 FFmpeg (5.0 이하)
+        proc = subprocess.run(cmd + ['-vsync', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True)
     if proc.returncode:
         raise RuntimeError(proc.stderr.decode('utf-8', 'replace')[-400:])
     data = np.frombuffer(proc.stdout, dtype=np.uint8)

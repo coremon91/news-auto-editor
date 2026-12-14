@@ -77,7 +77,7 @@
   <!-- 2. 준비와 자르기 (gui/tools/*.json 에서 자동으로 생김) -->
   <section class="card" id="tools">
     <h2><span class="num">2</span>준비와 자르기</h2>
-    <p class="hint">위에서부터 차례로 합니다. ①②③은 준비(배우기), ④가 실제로 방송을 자르는 버튼입니다. ①②③은 한 번 해 두면 다시 안 해도 됩니다.</p>
+    <p class="hint">위에서부터 차례로 합니다. ①②는 준비(배우기), ③이 실제로 방송을 자르는 버튼입니다. ①②는 한 번 해 두면 다시 안 해도 됩니다.</p>
     <div id="pgwarn"></div>
     <div id="toolbox"></div>
   </section>
@@ -86,7 +86,7 @@
   <section class="card" id="pl">
     <details>
       <summary><b>3. 재생목록 한꺼번에 받기 (보통은 안 씀, 눌러서 열기)</b></summary>
-      <p class="hint">①과 ④가 필요한 영상만 알아서 받습니다. 영상 목록을 새로 만들거나 여러 편을 한꺼번에 받을 때만 씁니다.</p>
+      <p class="hint">①과 ③이 필요한 영상만 알아서 받습니다. 영상 목록을 새로 만들거나 여러 편을 한꺼번에 받을 때만 씁니다.</p>
       <button onclick="runAction('playlist_list')">영상 목록 새로 만들기</button>
       <div class="row" style="align-items:flex-end">
         <div><label>재생목록마다 몇 개 받을까요? (비우면 전부)</label><input type="text" id="limit" placeholder="예: 3"></div>
@@ -211,11 +211,8 @@ async function openOnPC(body) {
 async function loadResults() {
   const r = await (await fetch('/api/results')).json();
   const box = $('results');
-  const rules = r.rules ? `<div class="run-item"><b style="font-family:inherit">머리·꼬리 규칙</b><br>
-      <button class="main" onclick="showReport('rules', 'clip_rules.md', '머리·꼬리 규칙')">규칙 표 보기</button>
-      <button onclick="openOnPC({run:'rules',name:'folder'})">규칙 폴더 열기</button></div>` : '';
-  if (!r.runs.length) { box.innerHTML = rules + '<p class="hint">아직 자른 방송이 없습니다.' + (r.folder ? '<br><small class="path">' + esc(r.folder) + '</small>' : '') + '</p>'; return; }
-  box.innerHTML = rules + r.runs.map(x => {
+  if (!r.runs.length) { box.innerHTML = '<p class="hint">아직 자른 방송이 없습니다.' + (r.folder ? '<br><small class="path">' + esc(r.folder) + '</small>' : '') + '</p>'; return; }
+  box.innerHTML = r.runs.map(x => {
     const when = new Date(x.modified*1000).toLocaleString('ko-KR');
     const id = esc(x.id);
     return `<div class="run-item"><b>${id}</b> <span class="hint">${when}</span><br>
@@ -255,7 +252,6 @@ async function showReport(id, name, title) {
 // ---------- 추가 도구 (gui/tools/*.json)
 function renderTools(tools) {
   const box = $('toolbox');
-  const hasHeadTail = tools.some(t => t.id === 'head_tail');
   let html = tools.map(t => {
     if (t.error) return `<div class="placeholder"><b>${esc(t.title||t.id)}</b><br>${esc(t.error)}</div>`;
     const fields = (t.fields||[]).map(f => {
@@ -267,7 +263,6 @@ function renderTools(tools) {
     return `<div class="run-item"><b style="font-family:inherit">${esc(t.title||t.id)}</b><p class="hint">${esc(t.description||'')}</p>${fields}
       <button class="main" onclick='runTool(${JSON.stringify(t.id)}, ${JSON.stringify((t.fields||[]).map(f => [f.name, f.type||"text"]))})'>${esc(t.button||'실행')}</button></div>`;
   }).join('');
-  if (!hasHeadTail) html = `<div class="placeholder"><b>머리·꼬리 규칙 재기</b> (준비 중)<br>완성되면 여기에 버튼이 생깁니다.</div>` + html;
   box.innerHTML = html;
 }
 function runTool(id, fields) {

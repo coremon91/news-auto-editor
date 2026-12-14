@@ -762,6 +762,9 @@ def card_paths(config, rules):
     return tuple(out)
 
 
+HALF_FRAME = 0.5 * 1001 / 30000
+
+
 def mp4_command(ffmpeg, src, start, length, dest, size, head_card=None, end_card=None):
     """방송 [start, start+length) 를 자르고, 있으면 앞/끝 공통 화면을 붙여 MP4 하나로."""
     enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k',
@@ -821,8 +824,9 @@ def step_mp4(config, video, items, out, rules=None):
                head_card.name if head_card else None, end_card.name if end_card else None]
         if dest.exists() and made.get(dest.name) == key:
             continue
-        cmd = mp4_command(ffmpeg, video['local_media'], it['start_sec'],
-                          it['end_sec'] - it['start_sec'], dest, size, head_card, end_card)
+        # 반 프레임 덜: 끝 시각 = 다음 기사의 첫 프레임이라, 그 프레임이 이 파일에 들어오지 않게
+        length = max(0.1, it['end_sec'] - it['start_sec'] - HALF_FRAME)
+        cmd = mp4_command(ffmpeg, video['local_media'], it['start_sec'], length, dest, size, head_card, end_card)
         say(f'  MP4: {dest.name}')
         subprocess.run(cmd, check=True)
         made[dest.name] = key
