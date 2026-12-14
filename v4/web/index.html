@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AUTO_CUT 뉴스 자르기</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#e2e5eb; --accent:#2457d6; --ok:#1f8a4c; --bad:#c0392b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; background:var(--bg); color:var(--ink); font-size:15px; }
+  header { background:#1d2330; color:#fff; padding:14px 24px; display:flex; align-items:center; justify-content:space-between; }
+  header h1 { font-size:18px; margin:0; }
+  header button { background:transparent; color:#cfd6e4; border:1px solid #4a5366; }
+  main { max-width:980px; margin:24px auto; padding:0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-bottom:18px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=text], input[type=password], input[type=date], select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:6px; font-size:15px; font-family:inherit; }
+  button { padding:9px 16px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; font-size:14px; cursor:pointer; font-family:inherit; }
+  button.ghost { background:#fff; color:var(--accent); }
+  button.danger { background:#fff; color:var(--bad); border-color:#e5b7b1; }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:14px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:180px; }
+  .tabs { display:flex; gap:8px; margin-bottom:12px; }
+  .tabs button { background:#fff; color:var(--ink); border-color:var(--line); }
+  .tabs button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .drop { border:2px dashed #b8c2d6; border-radius:10px; padding:28px; text-align:center; color:var(--muted); cursor:pointer; }
+  .drop.over { border-color:var(--accent); background:#eef3ff; }
+  .bar { height:10px; background:#e8ebf1; border-radius:6px; overflow:hidden; margin:8px 0 4px; }
+  .bar > i { display:block; height:100%; background:var(--accent); width:0; transition:width .4s; }
+  .job { border-top:1px solid var(--line); padding:14px 0; }
+  .job:first-of-type { border-top:0; }
+  .job .top { display:flex; justify-content:space-between; gap:10px; align-items:center; flex-wrap:wrap; }
+  .job .title { font-weight:bold; word-break:break-all; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:10px; background:#eef0f4; color:var(--muted); white-space:nowrap; }
+  .badge.running { background:#e6eeff; color:var(--accent); }
+  .badge.done { background:#e3f4ea; color:var(--ok); }
+  .badge.failed { background:#fbe9e7; color:var(--bad); }
+  .muted { color:var(--muted); font-size:13px; }
+  .err { color:var(--bad); font-size:13px; margin-top:6px; word-break:break-all; }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; }
+  pre { background:#11151d; color:#d6dbe6; padding:10px; border-radius:6px; font-size:12px; max-height:280px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  #login { max-width:380px; margin:80px auto; }
+  .hide { display:none !important; }
+  .check { display:flex; align-items:center; gap:6px; margin-top:12px; color:var(--ink); font-size:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AUTO_CUT · 뉴스 방송 기사별로 자르기</h1>
+  <button id="logout" class="hide">로그아웃</button>
+</header>
+
+<div id="login" class="card hide">
+  <h2>비밀번호를 넣어 주세요</h2>
+  <form id="loginForm">
+    <input type="password" id="pw" autocomplete="current-password" autofocus>
+    <div style="margin-top:12px"><button type="submit">들어가기</button></div>
+    <div id="loginErr" class="err"></div>
+  </form>
+  <p class="muted" id="noPw" style="display:none">아직 비밀번호가 없습니다. 서버 PC에서 web_setup.bat 을 먼저 실행해 주세요.</p>
+</div>
+
+<main id="app" class="hide">
+  <div class="card">
+    <h2>1. 방송 넣기</h2>
+    <div class="tabs">
+      <button id="tabFile" class="on" type="button">파일 올리기</button>
+      <button id="tabYt" type="button">유튜브 주소</button>
+    </div>
+    <div id="paneFile">
+      <div class="drop" id="drop">여기로 방송 영상 파일을 끌어다 놓거나, <b>눌러서 고르세요</b><br><span class="muted">mp4, mkv, mov, ts, mxf ... (몇 GB여도 됩니다)</span></div>
+      <input type="file" id="file" accept="video/*,.mxf,.ts,.m2ts,.mts" class="hide">
+      <div id="picked" class="muted" style="margin-top:8px"></div>
+    </div>
+    <div id="paneYt" class="hide">
+      <label>유튜브 주소</label>
+      <input type="text" id="yt" placeholder="https://www.youtube.com/watch?v=...">
+      <label>자막</label>
+      <select id="ytStt">
+        <option value="whisper">whisper (소리를 직접 글자로, 정확)</option>
+        <option value="youtube">유튜브 자막 (빠름)</option>
+      </select>
+    </div>
+    <div class="row">
+      <div><label>이름 (비우면 파일 이름)</label><input type="text" id="title" maxlength="60"></div>
+      <div><label>방송 날짜 (비우면 파일 이름에서 찾고, 없으면 오늘)</label><input type="date" id="date"></div>
+    </div>
+    <div class="row">
+      <div><label>방송 종류</label>
+        <select id="program"><option value="8news">저녁 8뉴스</option><option value="morningwide">아침 모닝와이드</option></select></div>
+      <div><label>whisper 크기 (클수록 정확하지만 느림)</label><select id="model"></select></div>
+    </div>
+    <label class="check"><input type="checkbox" id="vision"> 화면 설명(VL 모델)도 쓰기 — 더 똑똑하지만 오래 걸림</label>
+    <div style="margin-top:14px; display:flex; gap:10px; align-items:center">
+      <button id="go" type="button">자르기 시작</button>
+      <span id="goMsg" class="muted"></span>
+    </div>
+    <div id="up" class="hide">
+      <div class="bar"><i id="upBar"></i></div>
+      <div class="muted" id="upText"></div>
+    </div>
+    <div id="goErr" class="err"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. 작업 목록 <span class="muted" id="free"></span></h2>
+    <p class="muted" style="margin-top:-4px">한 번에 하나씩 차례대로 자릅니다. 이 창을 닫아도 서버에서 계속 돌아요. 끝나면 [zip 받기]를 누르세요.</p>
+    <div id="jobs"><p class="muted">아직 작업이 없습니다.</p></div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const H = {'Content-Type': 'application/json', 'X-AutoCut': '1'};
+let mode = 'file', picked = null, openLogs = new Set(), modelsFilled = false;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: H, body: JSON.stringify(body)});
+  if (r.status === 401) { showLogin(); throw new Error('login'); }
+  return r.json();
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function gb(n) { return n >= 1e9 ? (n / 1e9).toFixed(2) + 'GB' : (n / 1e6).toFixed(0) + 'MB'; }
+function dur(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + '시간 ' : '') + (h || m ? m + '분 ' : '') + (h ? '' : x + '초'); }
+function when(t) { const d = new Date(t * 1000); return d.toLocaleString('ko-KR', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}); }
+
+function showLogin() { $('app').classList.add('hide'); $('logout').classList.add('hide'); $('login').classList.remove('hide'); }
+function showApp() { $('login').classList.add('hide'); $('app').classList.remove('hide'); $('logout').classList.remove('hide'); refresh(); }
+
+$('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('loginErr').textContent = '';
+  const r = await fetch('/api/login', {method: 'POST', headers: H, body: JSON.stringify({password: $('pw').value})});
+  const d = await r.json();
+  if (d.ok) { $('pw').value = ''; showApp(); } else { $('loginErr').textContent = d.error || '실패'; }
+};
+$('logout').onclick = async () => { await fetch('/api/logout', {method: 'POST', headers: H, body: '{}'}); showLogin(); };
+
+$('tabFile').onclick = () => { mode = 'file'; $('tabFile').classList.add('on'); $('tabYt').classList.remove('on'); $('paneFile').classList.remove('hide'); $('paneYt').classList.add('hide'); };
+$('tabYt').onclick = () => { mode = 'yt'; $('tabYt').classList.add('on'); $('tabFile').classList.remove('on'); $('paneYt').classList.remove('hide'); $('paneFile').classList.add('hide'); };
+
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) pick(e.dataTransfer.files[0]); };
+$('file').onchange = () => { if ($('file').files[0]) pick($('file').files[0]); };
+function pick(f) { picked = f; $('picked').textContent = '고른 파일: ' + f.name + ' (' + gb(f.size) + ')'; }
+
+function options() {
+  return {title: $('title').value.trim(), date: $('date').value, program: $('program').value,
+          whisper_model: $('model').value, vision: $('vision').checked ? '1' : ''};
+}
+
+$('go').onclick = async () => {
+  $('goErr').textContent = ''; $('goMsg').textContent = '';
+  const o = options();
+  if (mode === 'yt') {
+    const d = await api('/api/youtube', {...o, url: $('yt').value.trim(), stt: $('ytStt').value});
+    if (d.ok) { $('yt').value = ''; $('goMsg').textContent = '줄에 넣었습니다.'; refresh(); } else $('goErr').textContent = d.error;
+    return;
+  }
+  if (!picked) { $('goErr').textContent = '먼저 방송 파일을 골라 주세요.'; return; }
+  const q = new URLSearchParams({...o, name: picked.name, stt: 'whisper'});
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/upload?' + q.toString());
+  xhr.setRequestHeader('X-AutoCut', '1');
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  const t0 = Date.now();
+  $('go').disabled = true; $('up').classList.remove('hide');
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable) return;
+    const p = e.loaded / e.total, sec = (Date.now() - t0) / 1000, speed = e.loaded / Math.max(sec, 0.1);
+    $('upBar').style.width = (p * 100).toFixed(1) + '%';
+    $('upText').textContent = '올리는 중 ' + (p * 100).toFixed(0) + '% (' + gb(e.loaded) + ' / ' + gb(e.total) + ', 남은 시간 약 ' + dur((e.total - e.loaded) / speed) + ') — 다 올라갈 때까지 이 창을 닫지 마세요';
+  };
+  xhr.onload = () => {
+    $('go').disabled = false; $('up').classList.add('hide'); $('upBar').style.width = '0';
+    let d = {};
+    try { d = JSON.parse(xhr.responseText); } catch (e) { d = {error: '서버 응답이 이상합니다 (' + xhr.status + ')'}; }
+    if (xhr.status === 401) { showLogin(); return; }
+    if (d.ok) { picked = null; $('file').value = ''; $('picked').textContent = ''; $('goMsg').textContent = '다 올렸습니다. 줄에 넣었어요.'; refresh(); }
+    else $('goErr').textContent = d.error || '실패';
+  };
+  xhr.onerror = () => { $('go').disabled = false; $('up').classList.add('hide'); $('goErr').textContent = '올리는 중에 연결이 끊겼습니다. 다시 해 주세요.'; };
+  xhr.send(picked);
+};
+
+const STATE = {queued: '기다리는 중', running: '자르는 중', done: '끝', failed: '실패', cancelled: '취소됨'};
+function jobHtml(j) {
+  let info = '';
+  if (j.state === 'queued') info = j.ahead ? '앞에 ' + j.ahead + '개 작업이 있어요' : '곧 시작합니다';
+  else if (j.state === 'running') info = '[' + j.step + '/' + j.total + '] ' + esc(j.step_text) + ' · ' + dur(Date.now() / 1000 - j.started) + ' 지남';
+  else if (j.state === 'done') info = '기사 ' + j.items + '개 · zip ' + gb(j.zip_size) + ' · 걸린 시간 ' + dur(j.ended - j.started);
+  const o = j.options || {};
+  const opt = (j.source === 'youtube' ? '유튜브' : '파일') + ' · ' + (o.stt === 'youtube' ? '유튜브 자막' : 'whisper ' + o.whisper_model) + (o.vision ? ' · 화면 설명' : '') + (o.date ? ' · ' + o.date : '');
+  let btn = '';
+  if (j.has_zip) btn += '<a href="/api/download?id=' + encodeURIComponent(j.id) + '"><button type="button">zip 받기</button></a>';
+  btn += '<button type="button" class="ghost" data-log="' + esc(j.id) + '">' + (openLogs.has(j.id) ? '기록 닫기' : '기록 보기') + '</button>';
+  if (j.state === 'queued' || j.state === 'running') btn += '<button type="button" class="danger" data-cancel="' + esc(j.id) + '">취소</button>';
+  else btn += '<button type="button" class="danger" data-del="' + esc(j.id) + '">지우기</button>';
+  return '<div class="job"><div class="top"><div><span class="title">' + esc(j.title) + '</span> <span class="badge ' + j.state + '">' + STATE[j.state] + '</span>' +
+    '<div class="muted">' + when(j.created) + ' · ' + esc(opt) + '</div></div><div class="actions">' + btn + '</div></div>' +
+    (j.state === 'running' ? '<div class="bar"><i style="width:' + j.percent + '%"></i></div>' : '') +
+    '<div class="muted">' + info + '</div>' + (j.error ? '<div class="err">' + esc(j.error) + '</div>' : '') +
+    (openLogs.has(j.id) ? '<pre id="log_' + esc(j.id) + '">불러오는 중...</pre>' : '') + '</div>';
+}
+
+async function refresh() {
+  let d;
+  try { d = await api('/api/jobs'); } catch (e) { return; }
+  if (!modelsFilled) {
+    $('model').innerHTML = d.whisper_models.map(m => '<option' + (m === d.whisper_default ? ' selected' : '') + '>' + m + '</option>').join('');
+    modelsFilled = true;
+  }
+  $('free').textContent = '(서버 남은 공간 ' + d.free_gb + 'GB)';
+  $('jobs').innerHTML = d.jobs.length ? d.jobs.map(jobHtml).join('') : '<p class="muted">아직 작업이 없습니다.</p>';
+  for (const id of openLogs) {
+    const el = $('log_' + id);
+    if (!el) continue;
+    const r = await fetch('/api/log?id=' + encodeURIComponent(id));
+    el.textContent = r.ok ? await r.text() : '(기록 없음)';
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+$('jobs').onclick = async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.log) { openLogs.has(b.dataset.log) ? openLogs.delete(b.dataset.log) : openLogs.add(b.dataset.log); refresh(); }
+  if (b.dataset.cancel && confirm('이 작업을 취소할까요?')) { await api('/api/cancel', {id: b.dataset.cancel}); refresh(); }
+  if (b.dataset.del && confirm('올린 원본과 zip 을 서버에서 지울까요? (되돌릴 수 없어요)')) {
+    const d = await api('/api/delete', {id: b.dataset.del});
+    if (!d.ok) alert(d.error);
+    refresh();
+  }
+};
+
+(async () => {
+  const me = await (await fetch('/api/me')).json();
+  if (!me.password_set) $('noPw').style.display = 'block';
+  if (me.login) showApp(); else showLogin();
+  setInterval(() => { if (!$('app').classList.contains('hide')) refresh(); }, 3000);
+})();
+</script>
+</body>
+</html>
