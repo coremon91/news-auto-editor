@@ -5,6 +5,9 @@ numpy
 opencv-python-headless
 # 음성 인식 (유튜브 자막 대신 소리를 직접 글자로). 그래픽카드 있는 LLM 컴퓨터에서 주로 씀
 faster-whisper>=1.1
+# 모델 내려받기 도구. 1.0 이상은 예전에 깔린 transformers 4.x 와 충돌해서 1.0 아래로 고정
+huggingface-hub>=0.34,<1.0
+# av(PyAV)는 faster-whisper 가 데려오지만, 우리는 소리를 FFmpeg 로 직접 꺼내서 av 버전과 상관없음
 # 경계 자르기 (가위): 말소리 틈 = Silero VAD, 화면 전환 = TransNet V2. CPU만 있어도 됨
 # torch 는 여기 적지 않음: install.bat 이 그래픽카드가 있으면 CUDA판, 없으면 CPU판으로 먼저 설치합니다
 silero-vad>=5.1
