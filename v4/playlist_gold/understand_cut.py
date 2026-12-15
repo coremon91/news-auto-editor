@@ -460,6 +460,26 @@ def build_prompt(span, before, inside, examples, prev_title):
         before=before, inside=inside)
 
 
+def loose_fields(answer):
+    """JSON이 깨졌을 때 decision / confidence / title / exception 만이라도 꺼냅니다."""
+    text = str(answer or '')
+    obj = {}
+    m = re.search(r'"decision"\s*:\s*"([^"]*)"', text)
+    if not m:
+        return {}
+    obj['decision'] = m.group(1)
+    m = re.search(r'"confidence"\s*:\s*([0-9.]+)', text)
+    if m:
+        obj['confidence'] = m.group(1)
+    for key in ('title', 'exception'):
+        m = re.search(r'"%s"\s*:\s*"([^"]*)"' % key, text)
+        if m:
+            obj[key] = m.group(1)
+    m = re.search(r'"reason"\s*:\s*"(.*)"\s*}?\s*$', text, flags=re.S)
+    obj['reason'] = (m.group(1) if m else '').replace('\\"', '"')
+    return obj
+
+
 def parse_answer(answer):
     sys.path.insert(0, str(REMOTE))
     from llm_client import extract_json
@@ -467,8 +487,8 @@ def parse_answer(answer):
     try:
         obj = extract_json(answer)
     except (ValueError, TypeError):
-        return bad
-    if not isinstance(obj, dict):
+        obj = loose_fields(answer)  # 예: reason 안에 따옴표를 그대로 써서 JSON이 깨진 답
+    if not isinstance(obj, dict) or not obj:
         return bad
     d = DECISION_WORDS.get(str(obj.get('decision') or '').strip())
     try:
@@ -482,6 +502,22 @@ def parse_answer(answer):
         'exception': str(obj.get('exception') or '').strip()[:40],
         'reason': str(obj.get('reason') or '')[:300],
     }
+
+
+def keep_signoffs(spans, decisions, views, signoff_re, max_len=20.0):
+    """기자 끝인사("KBC 홍길동입니다")만 있는 짧은 구간을 LLM이 '빼기'로 골라도 앞 기사 끝에 붙입니다.
+    유튜브 클립은 기자 끝인사까지 들어 있습니다."""
+    for i, (span, dec) in enumerate(zip(spans, decisions)):
+        if i == 0 or dec.get('decision') != 'skip' or dec.get('by') == 'human':
+            continue
+        if span['end_sec'] - span['start_sec'] > max_len:
+            continue
+        if decisions[i - 1].get('decision') not in ('new_item', 'same_item'):
+            continue
+        if signoff_re.search(views[i][1] or ''):
+            dec.update(decision='same_item', note='기자 끝인사 → 앞 기사에 붙임')
+            say(f'  {span["span_id"]} {fmt_time(span["start_sec"])}: 기자 끝인사라서 앞 기사 끝에 붙였습니다 (LLM은 빼기)')
+    return decisions
 
 
 def assemble(spans, decisions, review_below):
@@ -794,6 +830,8 @@ def decide_spans(spans, rows, cases, fixes, asset, out, args, params):
         cache = folder / f'{span["span_id"]}.json'
         if cache.exists() and pg.read_json(cache).get('prompt_key') == key:
             rec = pg.read_json(cache)
+            if rec.get('decision') is None and rec.get('raw_text'):  # 예전에 못 읽은 답을 다시 읽어 봄
+                rec.update(parse_answer(rec['raw_text']))
         else:
             try:
                 answer, resp = llm.chat(prompt, max_tokens=400)
@@ -823,7 +861,7 @@ def render_report(video, items, spans, decisions, summaries, info, params):
         f'- 자막: {info["stt"]} / 화면 설명: {info["vision"] or "사용 안 함"} / 판단 LLM: {info["llm"]}',
         f'- 자르기 후보 {len(spans)}곳 → 기사 {len(items)}개. 사람 확인 필요 {len(low)}곳 (review.csv 의 ★)',
         f'- 사례집: 전체 {info["cases"]}개 중 예시로 쓸 수 있던 것(다른 방송) {info["usable_cases"]}개 / 사람이 고친 곳 {info["humans"]}개 / 찾은 필러: {info["fillers"]}개',
-        '- 기사 경계: 화면이 바뀌는 프레임에 맞춤 (앞 기사 끝 = 다음 기사 시작, 겹치지 않음)', '',
+        '- 기사 경계: 말과 말 사이 틈 안에서 자름 (앞 기사 끝 = 다음 기사 시작, 겹치지 않음). 아래 "기사 경계" 표 참고', '',
     ]
     if summaries:
         import cut_one_broadcast as co
@@ -953,6 +991,7 @@ def cmd_run(args):
     decisions, views, llm_label = decide_spans(spans, rows, cases, fixes, video['video_id'], out, args, params)
 
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
+    decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
     items = assemble(spans, decisions, params['review_below'])
     items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'])
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],

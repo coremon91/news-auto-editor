@@ -157,6 +157,7 @@ class ShotFinder:
         self.ffmpeg = config['tools']['ffmpeg']
         self._model = None
         self.method = None
+        self.device = None
 
     def _load(self):
         if self.method is None:
@@ -166,6 +167,7 @@ class ShotFinder:
                 device = 'cuda' if torch.cuda.is_available() else 'cpu'  # LLM 컴퓨터면 그래픽카드
                 self._model = TransNetV2(device=device)
                 self._model.eval()
+                self.device = device
                 self.method = 'transnet'
             except ImportError:
                 self.method = 'brightness'
@@ -179,8 +181,20 @@ class ShotFinder:
                                         hi - lo + 2 * context, self.fps, self.ffmpeg)
         if len(frames) < 2:
             return np.array([]), np.array([])
-        with torch.no_grad():
-            single, _ = self._model.predict_frames(torch.from_numpy(frames.copy()), quiet=True)
+        try:
+            with torch.no_grad():
+                single, _ = self._model.predict_frames(torch.from_numpy(frames.copy()), quiet=True)
+        except (RuntimeError, NotImplementedError) as e:
+            if self.device == 'cpu':
+                raise RuntimeError(str(e)) from e
+            # 그래픽카드용 torch 가 이 연산(3D 합성곱)을 못 하는 경우가 있음 -> CPU로 바꿔서 다시
+            say(f'  (TransNet V2 를 그래픽카드에서 못 돌려서 CPU로 바꿉니다: {str(e)[:80]})')
+            from transnetv2_pytorch import TransNetV2
+            self._model = TransNetV2(device='cpu')
+            self._model.eval()
+            self.device = 'cpu'
+            with torch.no_grad():
+                single, _ = self._model.predict_frames(torch.from_numpy(frames.copy()), quiet=True)
         single = np.asarray(single, dtype=np.float32).ravel()[:len(frames)]
         # TransNet 은 "한 장면의 마지막 프레임"에 점수를 줌 -> 다음 장면 시작 = i + 1
         starts = (first + np.arange(len(single)) + 1) / self.fps
@@ -207,14 +221,30 @@ class ShotFinder:
 
 
 # ---------------------------------------------------------------- 3. 경계 하나 정하기
+LONG_GAP_SEC = 2.0   # 이보다 긴 틈(오프닝 음악, 말 없는 화면)은 틈 전체가 아니라 후보 근처만 봄
+NEAR_SEC = 1.5
+
+
+def search_window(t, a, b):
+    """틈 (a, b) 안에서 화면 전환을 찾을 범위. 긴 틈이면 후보 t 근처 (틈 밖이면 가까운 쪽 끝) 만."""
+    if b - a <= LONG_GAP_SEC:
+        return a, b
+    c = min(max(t, a), b)
+    lo, hi = max(a, c - NEAR_SEC), min(b, c + NEAR_SEC)
+    return lo, hi
+
+
 def choose_cut(t, speech, shot_find, max_dist=3.0):
     """경계 후보 t 하나 -> (자를 시각, 어떻게, 틈). shot_find(lo, hi) -> (시각, 점수) 또는 None."""
     gap = find_gap(t, speech, max_dist=max_dist) if speech is not None else None
     if gap:
         a, b = gap
-        found = shot_find(a, b)
+        lo, hi = search_window(t, a, b)
+        found = shot_find(lo, hi)
         if found:
             return found[0], '틈 안 화면 전환', gap
+        if b - a > LONG_GAP_SEC:  # 긴 틈 가운데는 엉뚱한 곳 (예: 오프닝 음악 중간) -> 후보를 틈 안으로만
+            return round(min(max(t, a), max(a, b - 0.1)), 3), '긴 틈 안 후보 자리', gap
         return round((a + b) / 2, 3), '틈 가운데', gap
     found = shot_find(max(0.0, t - 1.5), t + 0.3)
     if found:
