@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llm_client import LLMError, RemoteLLM, extract_json, env_file_hints, load_settings, masked_key, DEFAULT_ENV_FILE  # noqa: E402
+from llm_client import LLMError, RemoteLLM, extract_json, env_file_hints, load_settings, masked_key, model_ids, DEFAULT_ENV_FILE  # noqa: E402
 
 TEST_PROMPT = '다음 JSON 하나만 답하세요. 설명은 쓰지 마세요: {"ok": true, "answer": "1+1의 답(숫자)"}'
 
@@ -41,8 +41,8 @@ def main(argv=None):
         h = llm.health()
         print(f'      [성공] 서버가 응답했습니다: {h}')
         m = llm.models()
-        names = [x.get('id') for x in (m or {}).get('data', [])]
-        print(f'[2/3] 서버에 올라간 모델: {", ".join(n for n in names if n) or "(이름 없음)"}')
+        names = model_ids(m)
+        print(f'[2/3] 서버에 올라간 모델: {", ".join(names) or "(이름 없음)"}  →  보낼 모델 이름: {llm.model_name()}')
         answer, resp = llm.chat(TEST_PROMPT, max_tokens=200)
         print(f'[3/3] 시험 질문 답변: {answer}')
         try:

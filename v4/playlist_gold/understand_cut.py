@@ -811,7 +811,7 @@ def decide_spans(spans, rows, cases, fixes, asset, out, args, params):
         mark = ' ★확인' if dec['confidence'] < params['review_below'] and not fix else ''
         say(f'  {span["span_id"]} {fmt_time(span["start_sec"])} {DECISION_KO.get(dec["decision"])} '
             f'(확신 {dec["confidence"]:.2f}){" [사람]" if fix else ""}{mark} {dec.get("title") or ""}')
-    return decisions, views, f'{llm.label} ({settings.get("model") or "server default"})'
+    return decisions, views, f'{llm.label} ({llm.model_name()})'
 
 
 def render_report(video, items, spans, decisions, summaries, info, params):

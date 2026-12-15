@@ -181,9 +181,40 @@ def extract_json(text):
         return json.loads(m.group(0))
 
 
+PLACEHOLDER_MODEL = 'default'   # llama-server with one model ignores the name; some servers just need *a* name
+
+
+def model_ids(resp):
+    """Model names from a /v1/models answer (OpenAI 'data' list, or llama.cpp's extra 'models' list)."""
+    out = []
+    if not isinstance(resp, dict):
+        return out
+    for key in ('data', 'models'):
+        for x in resp.get(key) or []:
+            name = (x.get('id') or x.get('model') or x.get('name')) if isinstance(x, dict) else x
+            if name and str(name) not in out:
+                out.append(str(name))
+    return out
+
+
 class RemoteLLM:
     def __init__(self, settings):
         self.s = settings
+        self._auto_model = None
+
+    def model_name(self, refresh=False):
+        """The model name to send. A configured name (LLM_MODEL / --model / profile) always wins.
+        Otherwise ask the server which model it has loaded and use the first one;
+        if the server can't tell us, send a placeholder name."""
+        if self.s.get('model'):
+            return self.s['model']
+        if self._auto_model is None or refresh:
+            try:
+                names = model_ids(self.models())
+            except LLMError:
+                names = []
+            self._auto_model = names[0] if names else PLACEHOLDER_MODEL
+        return self._auto_model
 
     @property
     def label(self):
@@ -227,11 +258,21 @@ class RemoteLLM:
             content = text
         messages = ([{'role': 'system', 'content': system}] if system else []) + [{'role': 'user', 'content': content}]
         body = {'messages': messages, 'temperature': self.s['temperature'],
-                'max_tokens': max_tokens or self.s['max_tokens'], 'stream': False}
-        if self.s.get('model'):
-            body['model'] = self.s['model']
+                'max_tokens': max_tokens or self.s['max_tokens'], 'stream': False,
+                'model': self.model_name()}
         body.update(self.s.get('extra_body') or {})
-        _, resp = self._request('POST', '/v1/chat/completions', body)
+        try:
+            _, resp = self._request('POST', '/v1/chat/completions', body)
+        except LLMError as e:
+            # The server rejected the model name (e.g. it was swapped for another model since we asked).
+            # Ask again once and retry with whatever it has loaded now.
+            if self.s.get('model') or 'model' not in str(e).lower() or 'HTTP 4' not in str(e):
+                raise
+            new = self.model_name(refresh=True)
+            if new == body['model']:
+                raise
+            body['model'] = new
+            _, resp = self._request('POST', '/v1/chat/completions', body)
         try:
             answer = resp['choices'][0]['message']['content']
         except (KeyError, IndexError, TypeError) as e:
