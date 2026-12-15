@@ -483,3 +483,18 @@ def test_transnet_falls_back_to_cpu_when_gpu_op_missing(monkeypatch):
     f.method, f._model, f.device = 'transnet', Fake('cuda'), 'cuda'
     starts, single = f.scores(10.0, 10.5)
     assert f.device == 'cpu' and float(single.max()) > 0.8
+
+
+def test_shot_finder_uses_brightness_when_transnet_breaks(monkeypatch):
+    """TransNet 이 CPU 에서도 안 되면 '틈 가운데' 대신 밝기 차이로라도 화면 전환을 찾음."""
+    import boundary_tools as bt
+    import segment_broadcast as sb
+    f = bt.ShotFinder({'tools': {'ffmpeg': 'ffmpeg'}}, {'local_media': 'x.mp4'}, 30.0)
+    f.method = 'transnet'
+
+    def broken(lo, hi):
+        raise RuntimeError('boom')
+    monkeypatch.setattr(f, 'scores', broken)
+    monkeypatch.setattr(sb, 'read_gray_frames', lambda *a, **k: (np.zeros((10, 4, 4)), 0))
+    monkeypatch.setattr(sb, 'find_cut', lambda frames, first, fps, ratio: (50.2, 0, 9.0))
+    assert f.find(49.5, 51.0) == (50.2, 9.0) and f.method == 'brightness'

@@ -205,7 +205,12 @@ class ShotFinder:
         if hi - lo < 0.5 / self.fps:
             return None
         if self._load() == 'transnet':
-            starts, single = self.scores(lo, hi)
+            try:
+                starts, single = self.scores(lo, hi)
+            except Exception as e:  # noqa: BLE001  TransNet 이 어떤 이유로든 안 되면 밝기 차이 방식으로라도
+                say(f'  (TransNet V2 오류라서 이번부터 밝기 차이 방식으로 찾습니다: {str(e)[:80]})')
+                self.method = 'brightness'
+                return self.find(lo, hi)
             pad = 0.5 / self.fps
             ok = (starts >= lo - pad) & (starts <= hi + pad)
             if not ok.any():
