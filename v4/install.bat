@@ -33,6 +33,9 @@ if errorlevel 1 goto failed
 :rest
 "%PY%" -m pip install -U -r "%~dp0requirements.txt"
 if errorlevel 1 goto failed
+echo.
+echo [INFO] Checking that installed packages agree with each other (warnings here are OK if the next line says OK):
+"%PY%" -m pip check
 "%PY%" -c "import faster_whisper, cv2, yt_dlp, torch, silero_vad, transnetv2_pytorch; print(); print(\"[OK] All installed. GPU:\", torch.cuda.is_available())"
 if errorlevel 1 goto failed
 echo.

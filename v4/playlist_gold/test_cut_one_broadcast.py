@@ -320,6 +320,7 @@ def _fake_whisper(fail_on_gpu, made, calls, stop_after=None):
 def test_whisper_falls_back_to_cpu_and_shows_progress(tmp_path, monkeypatch, capsys):
     import cut_one_broadcast as co
     monkeypatch.setattr(co, 'whisper_device', lambda: ('cuda', 'float16'))
+    monkeypatch.setattr(co, 'load_audio_16k', lambda media, ffmpeg='ffmpeg': co.np.zeros(16000, 'float32'))
     made, calls = [], []
     ticks = iter(range(0, 10000, 5))
     segs = co.whisper_segments(_fake_whisper(True, made, calls), 'small', 'x.mp4', tmp_path / 'p.json',
@@ -335,6 +336,7 @@ def test_whisper_resumes_from_partial(tmp_path, monkeypatch):
 
     import cut_one_broadcast as co
     monkeypatch.setattr(co, 'whisper_device', lambda: ('cpu', 'int8'))
+    monkeypatch.setattr(co, 'load_audio_16k', lambda media, ffmpeg='ffmpeg': co.np.zeros(16000, 'float32'))
     partial = tmp_path / 'p.json'
     made, calls = [], []
     with pytest.raises(KeyboardInterrupt):  # 중간에 멈춤 (창을 닫았거나 [멈추기])
@@ -345,3 +347,41 @@ def test_whisper_resumes_from_partial(tmp_path, monkeypatch):
     segs = co.whisper_segments(_fake_whisper(False, made, calls), 'small', 'x.mp4', partial, report_every=10)
     assert calls[0].get('clip_timestamps') == [60]          # 저장된 마지막 줄 끝(60초)부터 이어서
     assert [x['start_sec'] for x in segs] == list(range(0, 100, 10))
+
+
+def test_whisper_gets_audio_array_not_file_path(tmp_path, monkeypatch):
+    """faster-whisper 에 파일 경로가 아니라 FFmpeg 로 꺼낸 숫자 배열을 넘김 (PyAV 버전 문제 피하기)."""
+    import cut_one_broadcast as co
+    monkeypatch.setattr(co, 'whisper_device', lambda: ('cpu', 'int8'))
+    seen = []
+    monkeypatch.setattr(co, 'load_audio_16k', lambda media, ffmpeg='ffmpeg': seen.append((media, ffmpeg))
+                        or co.np.zeros(16000, 'float32'))
+    made, calls = [], []
+    Fake = _fake_whisper(False, made, calls)
+    got = []
+    orig = Fake.transcribe
+    Fake.transcribe = lambda self, audio, **o: got.append(audio) or orig(self, audio, **o)
+    co.whisper_segments(Fake, 'small', 'x.mp4', tmp_path / 'p.json', ffmpeg='my_ffmpeg')
+    assert seen == [('x.mp4', 'my_ffmpeg')]
+    assert isinstance(got[0], co.np.ndarray) and got[0].dtype == co.np.float32
+
+
+def test_load_audio_16k_with_real_ffmpeg(tmp_path):
+    import shutil
+    import subprocess
+
+    import pytest
+
+    import cut_one_broadcast as co
+    if not shutil.which('ffmpeg'):
+        pytest.skip('ffmpeg 없음')
+    src = tmp_path / 'tone.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=2',
+                    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=2',
+                    '-ac', '2', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', str(src)], check=True)
+    audio = co.load_audio_16k(src)
+    assert audio.dtype == co.np.float32
+    assert abs(len(audio) / co.WHISPER_RATE - 2.0) < 0.1
+    assert 0.1 < float(abs(audio).max()) <= 1.0
+    with pytest.raises(SystemExit):
+        co.load_audio_16k(tmp_path / 'missing.mp4')

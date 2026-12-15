@@ -681,7 +681,28 @@ def clock(sec):
     return f'{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}' if sec >= 3600 else f'{sec // 60}:{sec % 60:02d}'
 
 
-def whisper_segments(WhisperModel, name, media, partial_path, report_every=30.0, now=None):
+WHISPER_RATE = 16000
+
+
+def load_audio_16k(media, ffmpeg='ffmpeg'):
+    """방송 파일의 소리를 whisper 가 먹는 모양(16 kHz, 모노, float32 숫자 배열)으로 꺼냅니다.
+    faster-whisper 는 원래 PyAV(av)로 소리를 읽는데, av 버전이 바뀌면 깨집니다
+    (av 19: open() got an unexpected keyword argument 'metadata_errors').
+    그래서 이미 쓰고 있는 FFmpeg 로 직접 꺼내서 숫자 배열을 넘깁니다. av 버전과 상관없이 동작."""
+    cmd = [pg.find_tool(ffmpeg), '-nostdin', '-v', 'error', '-i', str(media), '-map', '0:a:0', '-vn',
+           '-ac', '1', '-ar', str(WHISPER_RATE), '-f', 'f32le', '-acodec', 'pcm_f32le', '-']
+    try:
+        proc = subprocess.run(cmd, capture_output=True, check=False)
+    except FileNotFoundError:
+        raise SystemExit('[실패] FFmpeg 를 찾지 못했습니다. FFmpeg 를 설치하거나 config.json 의 tools.ffmpeg 를 고치세요.')
+    audio = np.frombuffer(proc.stdout, dtype=np.float32)
+    if proc.returncode != 0 or audio.size == 0:
+        err = proc.stderr.decode('utf-8', 'replace').strip()[-300:]
+        raise SystemExit(f'[실패] 방송 파일에서 소리를 꺼내지 못했습니다 ({media}). 소리가 없는 파일인지 확인하세요.\n{err}')
+    return audio
+
+
+def whisper_segments(WhisperModel, name, media, partial_path, report_every=30.0, now=None, ffmpeg='ffmpeg'):
     """음성 -> [{start_sec, end_sec, text}] (오디오 기준 초, 시작 보정 전).
     진행률(몇 분 / 전체, 남은 시간)을 자주 보여 주고, 중간 결과를 partial_path 에 저장해서
     멈췄다 다시 하면 이어서 합니다."""
@@ -692,13 +713,15 @@ def whisper_segments(WhisperModel, name, media, partial_path, report_every=30.0,
         if old.get('model') == name:
             done = old.get('segments', [])
     resume_at = done[-1]['end_sec'] if done else 0.0
+    say('  방송에서 소리를 꺼내는 중 (FFmpeg, 1분 안쪽)...')
+    audio = load_audio_16k(media, ffmpeg)
     model, device = load_whisper(WhisperModel, name)
 
     def start(model):
         opts = {'language': 'ko', 'vad_filter': True}
         if resume_at > 0:  # 이어서: 그 시각부터
             opts = {'language': 'ko', 'vad_filter': False, 'clip_timestamps': [resume_at]}
-        pieces, info = model.transcribe(str(media), **opts)
+        pieces, info = model.transcribe(audio, **opts)
         return pieces, info, next(pieces, None)
 
     if resume_at > 0:
@@ -712,7 +735,7 @@ def whisper_segments(WhisperModel, name, media, partial_path, report_every=30.0,
         say(f'  그래픽카드로 음성 인식을 못 해서 CPU로 합니다 ({str(e)[:80]}). 더 오래 걸립니다.')
         model, device = load_whisper(WhisperModel, name, device='cpu')
         pieces, info, first = start(model)
-    total = float(getattr(info, 'duration', 0) or 0)
+    total = float(getattr(info, 'duration', 0) or 0) or len(audio) / WHISPER_RATE
     t0 = now()
     last_say, last_pos = t0, resume_at
     say(f'  음성 인식 시작: 방송 길이 {clock(total)}. 아래 숫자가 계속 늘어나면 정상입니다 (멈춘 게 아님).')
@@ -759,7 +782,8 @@ def step_transcript(config, video, out, mode, whisper_model):
         if WhisperModel is not None:
             offset = pg.probe_start_offset(video['local_media'], config['tools']['ffprobe'])
             partial = out / 'transcript.partial.json'
-            raw = whisper_segments(WhisperModel, whisper_model, video['local_media'], partial)
+            raw = whisper_segments(WhisperModel, whisper_model, video['local_media'], partial,
+                                   ffmpeg=config['tools']['ffmpeg'])
             segs = [{**x, 'start_sec': round(x['start_sec'] + offset, 3), 'end_sec': round(x['end_sec'] + offset, 3)}
                     for x in raw]
             say(f'  음성 인식 끝: {len(segs)}줄')
