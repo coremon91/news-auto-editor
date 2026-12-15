@@ -832,7 +832,7 @@ def step_llm(segments, transcript, out, args):
             f'  {seg["segment_id"]} {fmt_time(seg["start_sec"])} → {rec["decision"] or "판단 실패"} '
             f'{rec.get("title") or ""}'
         )
-    return decisions, f'{llm.label} ({settings.get("model") or "server default"})'
+    return decisions, f'{llm.label} ({llm.model_name()})'
 
 
 def step_match(config, root, catalog, video, out):

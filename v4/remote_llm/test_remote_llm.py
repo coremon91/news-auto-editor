@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / 'archive'))  # infer_remote.py 는 옛 도구라 archive 로 옮김
 import check_llm  # noqa: E402
 import infer_remote  # noqa: E402
-from llm_client import LLMError, RemoteLLM, extract_json, load_settings, normalize_base_url  # noqa: E402
+from llm_client import LLMError, RemoteLLM, extract_json, load_settings, model_ids, normalize_base_url  # noqa: E402
 
 SEG = {'article_start_sec': 0, 'article_end_sec': 50, 'anchor_intro_end_sec': None, 'reporter_start_sec': None,
        'reporter_end_sec': None, 'title': '기사', 'type': 'news_item', 'continues_from_previous': False,
@@ -59,6 +59,13 @@ class Fake(BaseHTTPRequestHandler):
             return
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         Fake.requests.append(body)
+        if not body.get('model'):
+            data = b'{"error":{"code":400,"message":"model name is missing from the request"}}'
+            self.send_response(400)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         text = body['messages'][-1]['content']
         text = text if isinstance(text, str) else text[-1]['text']
         ans = '{"same_article": true, "reason": "x"}' if 'same_article' in text else Fake.answer
@@ -88,6 +95,25 @@ class RemoteTests(unittest.TestCase):
 
     def settings(self, **kw):
         return load_settings(None, None, {'base_url': self.url, **kw}, environ={}, env_file=self.dir / 'no.env')
+
+    def test_model_name_auto_from_server(self):
+        llm = RemoteLLM(self.settings())
+        llm.chat('hi')
+        self.assertEqual(Fake.requests[-1]['model'], 'fake-qwen')
+
+    def test_model_name_override_wins(self):
+        RemoteLLM(self.settings(model='my-model')).chat('hi')
+        self.assertEqual(Fake.requests[-1]['model'], 'my-model')
+
+    def test_model_name_placeholder_when_server_silent(self):
+        llm = RemoteLLM(self.settings())
+        llm.models = lambda: (_ for _ in ()).throw(LLMError('no'))
+        llm.chat('hi')
+        self.assertEqual(Fake.requests[-1]['model'], 'default')
+
+    def test_model_ids_formats(self):
+        self.assertEqual(model_ids({'models': [{'name': 'a', 'model': 'a'}], 'data': [{'id': 'a'}, {'id': 'b'}]}), ['a', 'b'])
+        self.assertEqual(model_ids(None), [])
 
     def test_normalize(self):
         self.assertEqual(normalize_base_url('192.168.0.5:8080/v1/'), 'http://192.168.0.5:8080')
