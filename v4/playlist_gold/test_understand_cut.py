@@ -414,3 +414,106 @@ def test_vision_only_near_boundaries():
     assert times == [0.0, 2.0, 4.0, 6.0, 94.0, 96.0, 98.0, 100.0, 102.0, 104.0, 106.0,
                      294.0, 296.0, 298.0, 300.0, 302.0, 304.0, 306.0]   # 600초를 3초마다면 200장
 
+
+
+def test_long_gap_cuts_near_candidate_not_middle():
+    """오프닝 음악처럼 긴 틈 (0~29초) 의 가운데(14.5초)에서 자르면 안 됨 (12-16 Mvjevt1uwLM)."""
+    import boundary_tools as bt
+    speech = [(29.0, 50.0), (50.6, 80.0)]
+    asked = []
+
+    def shot(lo, hi):
+        asked.append((lo, hi))
+        return None
+    cut, how, gap = bt.choose_cut(28.13, speech, shot)
+    assert gap == (0.0, 29.0)
+    assert asked == [(26.63, 29.0)]                        # 후보 근처만 찾음
+    assert (cut, how) == (28.13, '긴 틈 안 후보 자리')
+    assert bt.choose_cut(28.13, speech, lambda lo, hi: (28.5, 0.9))[:2] == (28.5, '틈 안 화면 전환')
+
+
+def test_broken_json_answer_still_parsed():
+    """reason 안에 따옴표를 그대로 쓴 답 (12-16 sp_003 parse_error)."""
+    raw = ('{"decision": "same_item", "confidence": 0.95, "title": "", "exception": "", '
+           '"reason": "기자 마무리("KBC 김재현입니다")로 연속입니다."}')
+    got = uc.parse_answer(raw)
+    assert got['decision'] == 'same_item' and got['confidence'] == 0.95
+    assert 'KBC 김재현입니다' in got['reason']
+    assert uc.parse_answer('모르겠습니다')['reason'] == 'parse_error'
+
+
+def test_signoff_only_span_stays_with_previous_item():
+    spans = [{'span_id': 'a', 'start_sec': 0.0, 'end_sec': 90.0},
+             {'span_id': 'b', 'start_sec': 90.0, 'end_sec': 103.0},
+             {'span_id': 'c', 'start_sec': 103.0, 'end_sec': 150.0}]
+    decisions = [{'decision': 'new_item', 'confidence': 0.9, 'title': 'A'},
+                 {'decision': 'skip', 'confidence': 0.95},
+                 {'decision': 'new_item', 'confidence': 0.9, 'title': 'B'}]
+    views = [('', '본문'), ('', '[00:01] 말: KBC 박승연입니다.'), ('', '다음 소식')]
+    uc.keep_signoffs(spans, decisions, views, co.SIGNOFF)
+    items = uc.assemble(spans, decisions, 0.6)
+    assert [(i['start_sec'], i['end_sec']) for i in items] == [(0.0, 103.0), (103.0, 150.0)]
+
+
+def test_transnet_falls_back_to_cpu_when_gpu_op_missing(monkeypatch):
+    """12-16 LLM 컴퓨터: 'aten::slow_conv3d_forward' 가 CUDA에서 안 돌아 경계 17곳 모두 '틈 가운데'."""
+    import types
+
+    import pytest
+    pytest.importorskip('torch')
+    import boundary_tools as bt
+
+    class Fake:
+        def __init__(self, device):
+            self.device = device
+
+        def eval(self):
+            return self
+
+        def predict_frames(self, frames, quiet=True):
+            if self.device == 'cuda':
+                raise NotImplementedError("Could not run 'aten::slow_conv3d_forward' with arguments from the 'CUDA' backend")
+            s = np.zeros(len(frames), dtype=np.float32)
+            s[5] = 0.9
+            return s, s
+
+    monkeypatch.setitem(sys.modules, 'transnetv2_pytorch', types.SimpleNamespace(TransNetV2=Fake))
+    monkeypatch.setattr(bt, 'read_rgb_frames', lambda *a, **k: (np.zeros((20, 27, 48, 3), np.uint8), 300))
+    f = bt.ShotFinder({'tools': {'ffmpeg': 'ffmpeg'}}, {'local_media': 'x.mp4'}, 30.0)
+    f.method, f._model, f.device = 'transnet', Fake('cuda'), 'cuda'
+    starts, single = f.scores(10.0, 10.5)
+    assert f.device == 'cpu' and float(single.max()) > 0.8
+
+
+def test_shot_finder_uses_brightness_when_transnet_breaks(monkeypatch):
+    """TransNet 이 CPU 에서도 안 되면 '틈 가운데' 대신 밝기 차이로라도 화면 전환을 찾음."""
+    import boundary_tools as bt
+    import segment_broadcast as sb
+    f = bt.ShotFinder({'tools': {'ffmpeg': 'ffmpeg'}}, {'local_media': 'x.mp4'}, 30.0)
+    f.method = 'transnet'
+
+    def broken(lo, hi):
+        raise RuntimeError('boom')
+    monkeypatch.setattr(f, 'scores', broken)
+    monkeypatch.setattr(sb, 'read_gray_frames', lambda *a, **k: (np.zeros((10, 4, 4)), 0))
+    monkeypatch.setattr(sb, 'find_cut', lambda frames, first, fps, ratio: (50.2, 0, 9.0))
+    assert f.find(49.5, 51.0) == (50.2, 9.0) and f.method == 'brightness'
+
+
+def test_transnet_input_goes_to_model_device(monkeypatch):
+    """12-16 원인: CPU 프레임을 그래픽카드 모델에 넣어서 slow_conv3d 오류. 입력을 모델 장치로 옮김."""
+    import pytest
+    pytest.importorskip('torch')
+    import boundary_tools as bt
+    seen = []
+
+    class Fake:
+        def predict_frames(self, frames, quiet=True):
+            seen.append(frames.device.type)
+            s = np.zeros(len(frames), dtype=np.float32)
+            return s, s
+    monkeypatch.setattr(bt, 'read_rgb_frames', lambda *a, **k: (np.zeros((20, 27, 48, 3), np.uint8), 0))
+    f = bt.ShotFinder({'tools': {'ffmpeg': 'ffmpeg'}}, {'local_media': 'x.mp4'}, 30.0)
+    f.method, f._model, f.device = 'transnet', Fake(), 'meta'   # 'meta' = 그래픽카드 대신 쓰는 가짜 장치
+    f.scores(1.0, 2.0)
+    assert seen == ['meta']
