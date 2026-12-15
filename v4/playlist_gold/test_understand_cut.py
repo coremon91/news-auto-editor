@@ -498,3 +498,22 @@ def test_shot_finder_uses_brightness_when_transnet_breaks(monkeypatch):
     monkeypatch.setattr(sb, 'read_gray_frames', lambda *a, **k: (np.zeros((10, 4, 4)), 0))
     monkeypatch.setattr(sb, 'find_cut', lambda frames, first, fps, ratio: (50.2, 0, 9.0))
     assert f.find(49.5, 51.0) == (50.2, 9.0) and f.method == 'brightness'
+
+
+def test_transnet_input_goes_to_model_device(monkeypatch):
+    """12-16 원인: CPU 프레임을 그래픽카드 모델에 넣어서 slow_conv3d 오류. 입력을 모델 장치로 옮김."""
+    import pytest
+    pytest.importorskip('torch')
+    import boundary_tools as bt
+    seen = []
+
+    class Fake:
+        def predict_frames(self, frames, quiet=True):
+            seen.append(frames.device.type)
+            s = np.zeros(len(frames), dtype=np.float32)
+            return s, s
+    monkeypatch.setattr(bt, 'read_rgb_frames', lambda *a, **k: (np.zeros((20, 27, 48, 3), np.uint8), 0))
+    f = bt.ShotFinder({'tools': {'ffmpeg': 'ffmpeg'}}, {'local_media': 'x.mp4'}, 30.0)
+    f.method, f._model, f.device = 'transnet', Fake(), 'meta'   # 'meta' = 그래픽카드 대신 쓰는 가짜 장치
+    f.scores(1.0, 2.0)
+    assert seen == ['meta']

@@ -182,12 +182,14 @@ class ShotFinder:
         if len(frames) < 2:
             return np.array([]), np.array([])
         try:
+            # transnetv2-pytorch 1.0.5 의 predict_frames 는 입력을 모델 쪽(그래픽카드)으로 옮기지 않음.
+            # CPU 입력 + 그래픽카드 모델이면 'aten::slow_conv3d_forward ... CUDA' 오류 -> 직접 옮겨 줌.
             with torch.no_grad():
-                single, _ = self._model.predict_frames(torch.from_numpy(frames.copy()), quiet=True)
+                single, _ = self._model.predict_frames(torch.from_numpy(frames.copy()).to(self.device), quiet=True)
         except (RuntimeError, NotImplementedError) as e:
             if self.device == 'cpu':
                 raise RuntimeError(str(e)) from e
-            # 그래픽카드용 torch 가 이 연산(3D 합성곱)을 못 하는 경우가 있음 -> CPU로 바꿔서 다시
+            # 그래도 그래픽카드에서 안 되면 (메모리 부족 등) CPU로 바꿔서 다시
             say(f'  (TransNet V2 를 그래픽카드에서 못 돌려서 CPU로 바꿉니다: {str(e)[:80]})')
             from transnetv2_pytorch import TransNetV2
             self._model = TransNetV2(device='cpu')
