@@ -600,3 +600,24 @@ def test_short_intro_item_joins_next_item():
     assert [(i['item_no'], i['start_sec'], i['end_sec'], i['title']) for i in out] == [
         (1, 321.5, 340.0, '광주FC'), (2, 356.92, 532.1, '화순 영화 교육')]
     assert out[1]['spans'] == ['b', 'c', 'd'] and out[1]['exceptions'] == []
+
+
+def test_whisper_line_start_fitted_to_speech():
+    """12-16 INYeEb2VObg 05:57: '학령 인구 감소로…' 줄이 356.9초 시작으로 나오지만 356.8~368.0초는
+    말 없는 필러 영상 (앵커 얼굴 367.4초부터). 줄 시작을 실제 말소리 368.0초로."""
+    tr = [{'start_sec': 346.48, 'end_sec': 355.48, 'text': '광주는 잔류를 확정했습니다.'},
+          {'start_sec': 356.92, 'end_sec': 371.48, 'text': '작은 농촌 학교들이 존립 위기를 겪고 있는데요.'}]
+    speech = [(347.2, 351.6), (351.7, 356.8), (368.0, 372.6)]
+    fixed, n = uc.fit_to_speech(tr, speech)
+    assert n == 1 and fixed[0] == tr[0]
+    assert (fixed[1]['start_sec'], fixed[1]['end_sec'], fixed[1]['whisper_start_sec']) == (368.0, 371.48, 356.92)
+    assert uc.fit_to_speech(tr, None) == (tr, 0)
+
+
+def test_short_item_without_speech_is_dropped():
+    it = {'item_no': 1, 'start_sec': 356.92, 'end_sec': 366.7, 'title': '농촌 학교', 'spans': ['b'], 'notes': [],
+          'exceptions': [], 'confidence': 0.95, 'needs_review': False}
+    nxt = dict(it, item_no=2, start_sec=366.7, end_sec=532.1, title='화순', spans=['c'])
+    tr = [{'start_sec': 368.0, 'end_sec': 371.5, 'text': '작은 농촌 학교들이 존립 위기를 겪고 있는데요.'}]
+    out = uc.merge_short_items([it, nxt], tr, co.SIGNOFF)
+    assert [(i['item_no'], i['start_sec'], i['title']) for i in out] == [(1, 366.7, '화순')]

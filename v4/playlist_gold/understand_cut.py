@@ -142,6 +142,29 @@ def vad_or_none(config, video, out_b, duration):
     return speech
 
 
+def fit_to_speech(transcript, speech, slack=1.0):
+    """whisper 자막 줄의 시작·끝을 실제 말소리(Silero VAD)에 맞춥니다.
+    예: '학령 인구 감소로…' 줄이 356.9초에 시작한다고 나오지만 356.8~368.0초는 말소리 없는 필러 영상,
+    실제 앵커 말은 368.0초부터. 줄 시작 뒤 slack 초 넘게 말이 없으면 첫 말소리로 당깁니다 (끝도 같게).
+    돌려줌: (고친 자막, 고친 줄 수)."""
+    if not speech:
+        return transcript, 0
+    out, moved = [], 0
+    for seg in transcript:
+        a, b = seg['start_sec'], seg['end_sec']
+        inside = [(max(a, x), min(b, y)) for x, y in speech if y > a and x < b]
+        if not inside:
+            out.append(seg)
+            continue
+        a2 = inside[0][0] if inside[0][0] - a > slack else a
+        b2 = inside[-1][1] if b - inside[-1][1] > slack else b
+        if (a2, b2) != (a, b):
+            moved += 1
+            seg = dict(seg, start_sec=round(a2, 3), end_sec=round(b2, 3), whisper_start_sec=a)
+        out.append(seg)
+    return out, moved
+
+
 def split_heard(no_talk, speech, share=0.3):
     """자막이 없는 구간 중 사람 말소리(VAD)가 많은 곳은 필러가 아님 (whisper 가 놓친 인터뷰·기자 마무리 등).
     돌려줌: (진짜 말 없는 구간, 말소리는 있는데 자막이 없는 구간)."""
@@ -638,6 +661,10 @@ def merge_short_items(items, transcript, signoff_re, min_sec=15.0):
         it = items[i]
         nxt = items[i + 1] if i + 1 < len(items) else None
         text = ' '.join(x['text'] for x in transcript if it['start_sec'] - 0.3 <= x['start_sec'] < it['end_sec'])
+        if it['end_sec'] - it['start_sec'] < min_sec and not text.strip():
+            say(f'  {fmt_time(it["start_sec"])}의 짧은 기사({it["end_sec"] - it["start_sec"]:.0f}초)는 말이 없어서 뺐습니다 (필러).')
+            i += 1
+            continue
         if (nxt and it['end_sec'] - it['start_sec'] < min_sec and abs(nxt['start_sec'] - it['end_sec']) < 0.05
                 and not signoff_re.search(text)):
             nxt = dict(nxt, start_sec=it['start_sec'], spans=it['spans'] + nxt['spans'],
@@ -1077,8 +1104,12 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
     duration = duration or (max((b for _, b in silences), default=0))
     hashes = frame_hashes(config, video, out_b)
     fillers = detect_fillers(config, hashes, params)
+    speech = vad_or_none(config, video, out_b, duration)
+    transcript, moved = fit_to_speech(transcript, speech)
+    if moved:
+        say(f'  자막 시각 {moved}줄을 실제 말소리에 맞췄습니다 (whisper 는 앞의 음악·무음까지 문장에 붙이는 일이 있음)')
     no_talk = no_talk_spans(silences, transcript, duration, params['no_talk_min_sec'])
-    no_talk, heard = split_heard(no_talk, vad_or_none(config, video, out_b, duration))
+    no_talk, heard = split_heard(no_talk, speech)
     if heard:
         say(f'  자막은 없지만 사람 말소리가 있는 곳 {len(heard)}곳 (음악만 나오는 필러로 보지 않음): '
             + ', '.join(f'{fmt_time(a)}~{fmt_time(b)}' for a, b in heard[:5]))
@@ -1107,7 +1138,8 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
                                           'rows': rows, 'spans': spans, 'fillers': fillers})
     say(f'  {len(rows)}줄: {out / "timeline.txt"}')
 
-    return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label, 'silences': silences}
+    return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label, 'silences': silences,
+            'transcript': transcript}
 
 
 def cmd_run(args):
@@ -1124,6 +1156,7 @@ def cmd_run(args):
 
     tl = make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args, params, total)
     spans, rows, fillers, vision_label = tl['spans'], tl['rows'], tl['fillers'], tl['vision']
+    transcript = tl['transcript']   # 말소리에 맞춘 자막
 
     say(f'[9/{total}] LLM 판단 (구간마다 1번, 비슷한 사례와 같이)')
     cases = load_cases(cases_path(config))
