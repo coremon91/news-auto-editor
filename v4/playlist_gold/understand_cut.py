@@ -556,6 +556,7 @@ PROMPT = """당신은 KBC 뉴스 편집자입니다. 전체 방송을 "기사 �
 - same_item: 바로 앞 기사가 이어집니다. 리포트 본문, 인터뷰, 같은 기사에 대한 앵커의 추가 말, 기사 중간에 잠깐 들어간 필러.
 - filler: 기사가 아닌 끼워 넣는 영상입니다 (예고, 로고, 말 없이 음악만 나오는 화면). 기사와 기사 사이라면 클립에서 뺍니다.
 - skip: 방송 시작 인사, 방송 끝인사, 광고처럼 어느 기사에도 넣지 않는 부분입니다.
+- 날씨 예보(기온, 비·눈, 바다 물결 소식)는 skip 이 아니라 new_item 입니다 (날씨도 클립 하나).
 
 뉴스 기사의 보통 모양
 - 시작: 앵커가 새 주제를 소개하는 첫 문장 (화면: 앵커 스튜디오)
@@ -666,6 +667,34 @@ def keep_signoffs(spans, decisions, views, signoff_re, max_len=20.0):
         if signoff_re.search(views[i][1] or ''):
             dec.update(decision='same_item', note='기자 끝인사 → 앞 기사에 붙임')
             say(f'  {span["span_id"]} {fmt_time(span["start_sec"])}: 기자 끝인사라서 앞 기사 끝에 붙였습니다 (LLM은 빼기)')
+    return decisions
+
+
+# 날씨 예보 문장 (12-16 주인: 날씨도 클립으로). "수시 최저 등급 … 예상됩니다" 같은 기사 문장은 안 걸리게 예보 말투만.
+WEATHER = re.compile(r'(?:아침|낮)\s*(?:최저|최고)?\s*기온|예상\s*강수량|물결[은이]|먼바다|'
+                     r'(?:비|눈|소나기)[가는도]?\s*(?:조금\s*)?(?:내리겠|오겠|내리는 곳)|(?:맑|흐리|불|일|춥|포근하)겠')
+
+
+def is_weather(text, need=2):
+    return len(WEATHER.findall(text or '')) >= need
+
+
+def keep_weather(spans, decisions, views):
+    """날씨 예보 구간을 LLM이 빼기·필러로 골라도 날씨 클립으로 만듭니다 (방송마다 들쭉날쭉하지 않게).
+    바로 앞 구간도 날씨면 같은 클립으로 이어 붙입니다."""
+    for i, (span, dec) in enumerate(zip(spans, decisions)):
+        if dec.get('decision') not in ('skip', 'filler') or dec.get('by') == 'human':
+            continue
+        if not is_weather(views[i][1]):
+            continue
+        prev_weather = i > 0 and decisions[i - 1].get('decision') in ('new_item', 'same_item') \
+            and is_weather(views[i - 1][1])
+        if prev_weather:
+            dec.update(decision='same_item', note='날씨 예보 → 앞 날씨에 이어 붙임')
+        else:
+            dec.update(decision='new_item', title=dec.get('title') or '날씨', note='날씨 예보 → 날씨 클립')
+        say(f'  {span["span_id"]} {fmt_time(span["start_sec"])}: 날씨 예보라서 날씨 클립으로 넣었습니다 '
+            f'(LLM은 {DECISION_KO.get(dec.get("llm_decision", "skip"), "빼기")})')
     return decisions
 
 
@@ -914,9 +943,9 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=(), an
     fps = bt.video_fps(video['local_media'], config['tools']['ffprobe'])
     finder = bt.ShotFinder(config, video, fps)
 
-    def shot_find(lo, hi):
+    def shot_find(lo, hi, first=False):
         try:
-            return finder.find(lo, hi)
+            return finder.find(lo, hi, first=first)
         except RuntimeError as e:
             say(f'  {fmt_time(lo)} 화면 읽기 실패: {str(e)[:120]}')
             return None
@@ -934,6 +963,9 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=(), an
     for it in out:
         it['start_how'] = how.get(it['raw_start_sec'], '방송 처음')
         it['end_how'] = how.get(it['raw_end_sec'], '방송 끝')
+    if out and out[-1]['end_sec'] >= duration - 0.5:
+        last = out[-1]
+        last['end_sec'], last['end_how'] = bt.trim_broadcast_end(last['end_sec'], speech, shot_find, last['start_sec'])
     return out
 
 
@@ -1331,6 +1363,7 @@ def cmd_run(args):
 
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
+    decisions = keep_weather(spans, decisions, views)
     items = assemble(spans, decisions, params['review_below'])
     items = drop_opening(items, transcript, seg_doc.get('anchor_intervals', []))
     items = merge_short_items(items, transcript, co.SIGNOFF)

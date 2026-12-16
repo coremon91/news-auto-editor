@@ -732,3 +732,51 @@ def test_last_shot_change_in_gap_wins():
     s[5], s[6], s[9] = 0.98, 0.4, 0.7        # 가장 센 전환(5), 그 이웃(6), 마지막 전환(9)
     assert bt.last_peak(s, 0.3) == 9
     assert bt.last_peak(np.array([0.1, 0.2]), 0.3) is None
+
+
+def test_cut_looks_near_anchor_inside_same_long_gap():
+    """12-16 C1pjOupVCdU 11:21: 말 틈 681.8~684.9 (3.1초, 긴 틈). 후보 681.6 근처(680.1~683.1)엔 전환이 없고
+    앵커는 683.7초에 나옴 -> 같은 틈이라도 앵커 근처를 봐야 함. 전에는 '긴 틈 안 후보 자리' 681.8 (앞 기사 화면 2초)."""
+    import boundary_tools as bt
+    speech = [(679.1, 681.8), (684.9, 689.7)]
+
+    def shot(lo, hi, first=False):
+        return (683.717, 0.9) if lo <= 683.717 <= hi else None
+    assert bt.choose_cut(681.61, speech, shot)[:2] == (681.8, '긴 틈 안 후보 자리')
+    assert bt.choose_cut(681.61, speech, shot, hints=[683.683])[:2] == (683.717, '앵커 화면이 나온 틈의 화면 전환')
+
+
+def test_broadcast_end_screen_trimmed():
+    """12-16 C1pjOupVCdU: 마지막 말 937.2초, 938~957초는 유튜브 '구독하기' 화면 -> 마지막 클립에서 뺌."""
+    import boundary_tools as bt
+    speech = [(922.9, 926.7), (932.6, 937.2)]
+    calls = []
+
+    def shot(lo, hi, first=False):
+        calls.append(first)
+        return (937.871, 0.97) if lo <= 937.871 <= hi else None
+    assert bt.trim_broadcast_end(957.39, speech, shot, 899.4) == (937.871, '방송 끝 화면 앞 화면 전환')
+    assert calls == [True]
+    assert bt.trim_broadcast_end(957.39, speech, lambda lo, hi, first=False: None, 899.4) == (938.2, '방송 끝 (마지막 말 + 1초)')
+    assert bt.trim_broadcast_end(938.5, speech, shot, 899.4) == (938.5, '방송 끝')   # 꼬리가 짧으면 그대로
+
+
+def test_last_peak_first():
+    import boundary_tools as bt
+    s = [0.0, 0.9, 0.1, 0.0, 0.8, 0.1]
+    assert bt.last_peak(s, 0.3) == 4 and bt.last_peak(s, 0.3, first=True) == 1
+
+
+def test_weather_kept_as_clip():
+    """12-16 주인: 날씨 예보도 클립으로. LLM이 방송마다 빼기/새 기사로 들쭉날쭉 (INYeEb2VObg·Mvjevt1uwLM 빼기, xPU7H3P3uDE 새 기사)."""
+    spans = [{'span_id': f'sp_{i}', 'start_sec': 10.0 * i, 'end_sec': 10.0 * i + 10} for i in range(4)]
+    views = [('', '광주 고시원 건물에서 불이 나 15명이 대피했습니다.'),
+             ('', '월요일인 오늘도 비가 조금 내리는 곳이 있겠습니다. 낮 최고 기온은 광주와 순천 11도'),
+             ('', '먼바다에서 물결이 3.5m에서 5m까지 매우 높게 일고 바람도 강하게 불겠으니'),
+             ('', '수시 최저 등급을 충족하지 못해 탈락한 사례는 많지 않을 것으로 예상됩니다.')]
+    decs = [{'decision': 'new_item', 'title': '고시원 화재'}, {'decision': 'skip', 'title': ''},
+            {'decision': 'filler', 'title': ''}, {'decision': 'skip', 'title': ''}]
+    out = uc.keep_weather(spans, decs, views)
+    assert [d['decision'] for d in out] == ['new_item', 'new_item', 'same_item', 'skip']
+    assert out[1]['title'] == '날씨'
+    assert 'new_item 입니다' in uc.PROMPT and '날씨' in uc.PROMPT
