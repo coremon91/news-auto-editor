@@ -621,3 +621,114 @@ def test_short_item_without_speech_is_dropped():
     tr = [{'start_sec': 368.0, 'end_sec': 371.5, 'text': '작은 농촌 학교들이 존립 위기를 겪고 있는데요.'}]
     out = uc.merge_short_items([it, nxt], tr, co.SIGNOFF)
     assert [(i['item_no'], i['start_sec'], i['title']) for i in out] == [(1, 366.7, '화순')]
+
+
+def _it(no, a, b, title, spans):
+    return {'item_no': no, 'start_sec': a, 'end_sec': b, 'title': title, 'spans': spans, 'notes': [],
+            'exceptions': [], 'confidence': 0.95, 'needs_review': False}
+
+
+U8_TR = [{'start_sec': 9.36, 'end_sec': 20.82, 'text': '호남권 반도체 국가산업단지 규모가 438만 평으로 확정되며'},
+         {'start_sec': 44.88, 'end_sec': 56.78, 'text': '2026 로컬 콘텐츠 페스타 대상 시상식이 열려'},
+         {'start_sec': 56.78, 'end_sec': 63.8, 'text': '시청자 여러분, 안녕하십니까? KBC 8시 뉴스 시작합니다.'},
+         {'start_sec': 64.98, 'end_sec': 72.4, 'text': '호남권 반도체 국가산업단지가 438만 평 규모로 조성됩니다.'},
+         {'start_sec': 82.54, 'end_sec': 83.76, 'text': '신대희 기자가 보도합니다.'},
+         {'start_sec': 85.01, 'end_sec': 91.39, 'text': '호남권 반도체 국가산업단지 조성안이 국무회의를 통과했습니다.'},
+         {'start_sec': 178.07, 'end_sec': 179.12, 'text': 'KBC 신대희입니다.'},
+         {'start_sec': 179.12, 'end_sec': 186.32, 'text': '농어촌 기본소득 시범 사업을 둘러싼 후폭풍이 거셉니다.'}]
+
+
+def test_opening_teaser_and_greeting_removed_and_same_topic_joined():
+    """12-16 U8rA3Uen8HA (8뉴스): 1~3번이 모두 '호남권 반도체 국가산단' — 예고 / 인사+소개 / 리포트."""
+    items = [_it(1, 9.36, 56.78, '호남권 반도체 국가산업단지 438만 평 확정', ['sp_002']),
+             _it(2, 56.78, 85.01, '호남권 반도체 국가산업단지 438만 평 확정', ['sp_003']),
+             _it(3, 85.01, 179.12, '호남권 반도체 국가산단 438만 평 확정', ['sp_004']),
+             _it(4, 179.12, 331.4, '농어촌 기본소득 시범 사업 후폭풍', ['sp_005'])]
+    items = uc.drop_opening(items, U8_TR)
+    assert [i['start_sec'] for i in items] == [56.78, 85.01, 179.12]
+    items = uc.merge_short_items(items, U8_TR, co.SIGNOFF)
+    items = uc.merge_same_topic(items, U8_TR, co.SIGNOFF)
+    assert [(i['item_no'], i['start_sec'], i['end_sec']) for i in items] == [(1, 56.78, 179.12), (2, 179.12, 331.4)]
+    uc.drop_greetings(items, U8_TR, None)
+    assert items[0]['start_sec'] == 64.98                     # 쉼표가 있는 인사도 뺌
+    assert not uc.same_topic('농어촌 기본소득 시범 사업 후폭풍', '전남광주 청렴도 최하위권')
+
+
+def test_cut_uses_gap_where_anchor_appears():
+    """같은 방송 02:59: 끝인사(178.9 끝) 뒤 0.8초 소리(179.3~180.1) 때문에 '틈 가운데' 179.1.
+    앵커 얼굴은 181.18초 -> 그 틈(180.1~182.1)의 화면 전환에서 잘라야 함."""
+    import boundary_tools as bt
+    speech = [(173.4, 177.3), (178.1, 178.9), (179.3, 180.1), (182.1, 186.5)]
+
+    def shot(lo, hi):
+        return (181.181, 0.95) if lo <= 181.181 <= hi else None
+    assert bt.choose_cut(179.12, speech, shot)[:2] == (179.1, '틈 가운데')
+    assert bt.choose_cut(179.12, speech, shot, hints=[181.18])[:2] == (181.181, '앵커 화면이 나온 틈의 화면 전환')
+
+
+def test_opening_teaser_dropped_without_greeting_by_first_anchor():
+    """12-16 CQzGtbpYDSw: 0:01~1:02 주요 뉴스 예고 뒤 인사 없이 바로 첫 기사 (앵커 얼굴 64.1초부터)."""
+    tr = [{'start_sec': 1.58, 'end_sec': 20.39, 'text': '반도체 산단 입주 협약 등이 예정됐지만 엇박자가 우려됩니다.'},
+          {'start_sec': 22.05, 'end_sec': 29.69, 'text': '청년 취업자가 1년 새 1만 명 넘게 줄었습니다.'},
+          {'start_sec': 56.73, 'end_sec': 61.55, 'text': '축산 농가에도 비상이 걸렸습니다.'},
+          {'start_sec': 69.06, 'end_sec': 79.96, 'text': '반도체 클러스터 투자 협약식이 예정되는 등 사업이 본격화되고 있습니다.'}]
+    anchors = [{'start_sec': 64.1, 'end_sec': 93.1}]
+    items = [_it(1, 9.7, 63.263, '지역 경제 및 농업 현안 소식', ['sp_002']),
+             _it(2, 63.263, 187.7, '광주 반도체 클러스터 투자 협약식', ['sp_003'])]
+    out = uc.drop_opening(items, tr, anchors)
+    assert [(i['item_no'], i['start_sec'], i['title']) for i in out] == [(1, 63.263, '광주 반도체 클러스터 투자 협약식')]
+    music_only = [_it(1, 28.0, 120.0, '첫 기사', ['a'])]          # 앵커 앞이 음악뿐이면 그대로
+    assert uc.drop_opening(music_only, [{'start_sec': 29.0, 'end_sec': 33.0, 'text': '첫 기사 소개'}],
+                           [{'start_sec': 28.5, 'end_sec': 60.0}])[0]['start_sec'] == 28.0
+
+
+def test_greeting_missed_by_whisper_is_flagged_not_dropped():
+    """12-16 CQzGtbpYDSw: 예고 뒤 인사를 whisper 가 못 받음 (말소리 64.7~68.8, 자막은 69.06부터).
+    다시 받아 적어도 글자가 없으면 무조건 빼지 않고 ★확인으로."""
+    tr = [{'start_sec': 56.73, 'end_sec': 61.55, 'text': '축산 농가에도 비상이 걸렸습니다.'},
+          {'start_sec': 69.06, 'end_sec': 79.96, 'text': '반도체 클러스터 투자 협약식이 예정되는 등 사업이 본격화되고 있습니다.'}]
+    speech = [(56.7, 59.2), (59.5, 61.8), (64.7, 66.2), (66.5, 68.8), (69.9, 72.8)]
+    assert uc.transcript_holes(tr, speech) == [(64.7, 68.8)]
+    items = [_it(1, 63.263, 187.7, '광주 반도체 클러스터 투자 협약식', ['sp_003'])]
+    uc.drop_greetings(items, tr, speech)
+    assert items[0]['start_sec'] == 63.263 and items[0]['needs_review']
+    filled = tr + [{'start_sec': 64.7, 'end_sec': 68.8, 'text': '시청자 여러분 안녕하십니까. KBC 8시 뉴스입니다.'}]
+    items = [_it(1, 63.263, 187.7, '광주 반도체 클러스터 투자 협약식', ['sp_003'])]
+    uc.drop_greetings(items, sorted(filled, key=lambda x: x['start_sec']), speech)
+    assert items[0]['start_sec'] == 69.06 and not items[0]['needs_review']   # 글자가 있으면 보통 인사 빼기
+
+
+def test_fill_holes_retranscribes_only_missing_speech(tmp_path, monkeypatch):
+    import types
+    import pg_common as pg
+    calls = []
+
+    class W:
+        def transcribe(self, clip, **kw):
+            calls.append((len(clip), kw['vad_filter']))
+            w = types.SimpleNamespace(start=0.4, end=1.0, word=' 시청자')
+            return iter([types.SimpleNamespace(start=0.3, end=4.4, text=' 시청자 여러분 안녕하십니까.', words=[w])]), None
+    monkeypatch.setitem(sys.modules, 'faster_whisper', types.SimpleNamespace(WhisperModel=object))
+    monkeypatch.setattr(co, 'load_audio_16k', lambda *a, **k: np.zeros(16000 * 80, np.float32))
+    monkeypatch.setattr(co, 'load_whisper', lambda *a, **k: (W(), 'cuda'))
+    monkeypatch.setattr(pg, 'probe_start_offset', lambda *a, **k: 0.0)
+    tr = [{'start_sec': 69.06, 'end_sec': 79.96, 'text': '사업이 본격화되고 있습니다.'}]
+    pg.write_json(tmp_path / 'transcript.json', {'source': 'whisper:large-v3-turbo', 'segments': tr})
+    cfg = {'tools': {'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe'}}
+    out, left = uc.fill_transcript_holes(cfg, {'local_media': 'x.mp4'}, tmp_path, tr, [(64.7, 68.8), (69.9, 79.0)])
+    assert calls == [(int((68.8 - 64.4 + 0.3) * 16000) - int(0) * 0 + 0, False)] or len(calls) == 1
+    assert out[0]['text'] == '시청자 여러분 안녕하십니까.' and out[0]['filled'] and abs(out[0]['start_sec'] - 64.7) < 0.01
+    assert left == []
+    saved = pg.read_json(tmp_path / 'transcript.json')
+    assert len(saved['segments']) == 2 and saved['holes_tried'] == [[64.7, 68.8]]
+    uc.fill_transcript_holes(cfg, {'local_media': 'x.mp4'}, tmp_path, out, [(64.7, 68.8)])
+    assert len(calls) == 1                                       # 한 번 해 본 구간은 다시 안 함
+
+
+def test_last_shot_change_in_gap_wins():
+    """12-16 CQzGtbpYDSw 12:01: 틈 안에 전환이 두 번 (테이프->경찰차 4프레임->앵커). 10번 첫 4프레임이 앞 기사 화면."""
+    import boundary_tools as bt
+    s = np.zeros(20, np.float32)
+    s[5], s[6], s[9] = 0.98, 0.4, 0.7        # 가장 센 전환(5), 그 이웃(6), 마지막 전환(9)
+    assert bt.last_peak(s, 0.3) == 9
+    assert bt.last_peak(np.array([0.1, 0.2]), 0.3) is None

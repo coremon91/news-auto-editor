@@ -142,6 +142,89 @@ def vad_or_none(config, video, out_b, duration):
     return speech
 
 
+def transcript_holes(transcript, speech, join=0.6, min_sec=1.0):
+    """말소리(Silero VAD)는 있는데 자막이 하나도 없는 구간들 [(시작, 끝)]."""
+    if not speech:
+        return []
+    talk = [(x['start_sec'], x['end_sec']) for x in transcript]
+    bare = []
+    for a, b in speech:
+        covered = sum(max(0.0, min(b, y) - max(a, x)) for x, y in talk)
+        if covered < 0.3 * (b - a):
+            bare.append((a, b))
+    groups = []
+    for a, b in bare:
+        if groups and a - groups[-1][1] <= join:
+            groups[-1] = (groups[-1][0], b)
+        else:
+            groups.append((a, b))
+    return [(round(a, 3), round(b, 3)) for a, b in groups if b - a >= min_sec]
+
+
+# whisper 가 음악·잡음에서 지어내는 흔한 문장 (다시 받아 적을 때 버림)
+HALLUCINATION = re.compile(r'(시청해\s*주셔서|구독|좋아요|자막\s*(?:제공|제작)|MBC\s*뉴스|이\s*시각\s*세계)')
+
+
+def fill_transcript_holes(config, video, out_b, transcript, speech):
+    """whisper 가 놓친 말소리 구간만 다시 받아 적습니다 (그 구간만 잘라서, 자체 무음 거르기 없이).
+    whisper 는 배경음악이 깔리거나 직전 문장에 끌려가면 짧은 말을 통째로 빼먹는 일이 있음
+    (예: CQzGtbpYDSw 첫 인사 64.7~68.8초). 규칙으로 '무조건 빼기' 대신 진짜 글자를 얻어서 판단하게 합니다.
+    돌려줌: (고친 자막, 아직 못 받은 구간)."""
+    import cut_one_broadcast as co
+    holes = transcript_holes(transcript, speech)
+    path = out_b / 'transcript.json'
+    data = pg.read_json(path) if path.exists() else {}
+    tried = {tuple(h) for h in data.get('holes_tried', [])}
+    todo = [h for h in holes if h not in tried]
+    source = str(data.get('source', ''))
+    if not todo:
+        return transcript, holes
+    if not source.startswith('whisper:'):
+        say(f'  자막이 없는 말소리 {len(todo)}곳. whisper 로 받은 자막이 아니라서 다시 받아 적지 않습니다.')
+        return transcript, holes
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return transcript, holes
+    say(f'  whisper 가 놓친 말소리 {len(todo)}곳을 다시 받아 적습니다: '
+        + ', '.join(f'{fmt_time(a)}~{fmt_time(b)}' for a, b in todo[:6]))
+    audio = co.load_audio_16k(video['local_media'], config['tools']['ffmpeg'])
+    offset = pg.probe_start_offset(video['local_media'], config['tools']['ffprobe'])
+    model, _ = co.load_whisper(WhisperModel, source.split(':', 1)[1])
+    added = []
+    for a, b in todo:
+        lo = max(0.0, a - offset - 0.3)
+        hi = b - offset + 0.3
+        clip = audio[int(lo * co.WHISPER_RATE):int(hi * co.WHISPER_RATE)]
+        try:
+            pieces, _ = model.transcribe(clip, language='ko', vad_filter=False, condition_on_previous_text=False,
+                                         word_timestamps=True)
+            pieces = list(pieces)
+        except (RuntimeError, ValueError) as e:
+            say(f'    {fmt_time(a)} 다시 받아 적기 실패: {str(e)[:80]}')
+            continue
+        for pc in pieces:
+            text = pc.text.strip()
+            if (not text or HALLUCINATION.search(text) or getattr(pc, 'no_speech_prob', 0.0) > 0.8
+                    or getattr(pc, 'avg_logprob', 0.0) < -1.2):   # 지어낸 글자로 보이면 버림
+                continue
+            base = lo + offset
+            seg = {'start_sec': round(base + pc.start, 3), 'end_sec': round(base + pc.end, 3), 'text': text,
+                   'filled': True}
+            words = [[round(base + w.start, 3), round(base + w.end, 3), w.word] for w in (pc.words or [])]
+            if words:
+                seg['words'] = words
+            added.append(seg)
+            say(f'    {fmt_time(seg["start_sec"])} "{text[:40]}"')
+    transcript = sorted(list(transcript) + added, key=lambda x: x['start_sec'])
+    data['segments'] = sorted(data.get('segments', []) + added, key=lambda x: x['start_sec'])
+    data['holes_tried'] = sorted(tried | set(todo))
+    pg.write_json(path, data)
+    left = transcript_holes(transcript, speech)
+    say(f'  다시 받아 적은 줄 {len(added)}개. 아직 글자가 없는 말소리 {len(left)}곳.')
+    return transcript, left
+
+
 def fit_to_speech(transcript, speech, slack=1.0):
     """whisper 자막 줄의 시작·끝을 실제 말소리(Silero VAD)에 맞춥니다.
     예: '학령 인구 감소로…' 줄이 356.9초에 시작한다고 나오지만 356.8~368.0초는 말소리 없는 필러 영상,
@@ -586,7 +669,7 @@ def keep_signoffs(spans, decisions, views, signoff_re, max_len=20.0):
     return decisions
 
 
-GREETING = re.compile(r'(여러분\s*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*\s*시작(?:합니다|하겠습니다))')
+GREETING = re.compile(r'(여러분[\s,.]*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*?\s*(?:시작(?:합니다|하겠습니다)|입니다))')
 
 
 def greeting_end(seg, speech):
@@ -648,7 +731,83 @@ def drop_greetings(items, transcript, speech=None, within=6.0):
                 it['notes'].append('방송 시작 인사 뺌')
                 say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다 ({fmt_time(end)}부터): "{seg["text"][:30]}"')
             break
+    if items and speech and '방송 시작 인사 뺌' not in items[0]['notes']:
+        drop_unheard_greeting(items[0], segs, speech)
     return items
+
+
+def drop_unheard_greeting(it, segs, speech, look=240.0, max_lead=12.0):
+    """첫 기사 처음에 말소리는 있는데 (다시 받아 적어도) 자막이 없으면, 빼지 않고 사람 확인(★)으로 넘깁니다.
+    예전에는 '첫 인사'로 보고 무조건 뺐지만, 진짜 기사 소개일 수도 있어서 위험함."""
+    if it['start_sec'] > look:
+        return
+    first = next((x for x in segs if x['start_sec'] >= it['start_sec'] - 0.5), None)
+    if first is None or first['start_sec'] - it['start_sec'] > max_lead:
+        return
+    lead = sum(max(0.0, min(b, first['start_sec']) - max(a, it['start_sec'])) for a, b in speech)
+    if lead >= 1.5:
+        it['needs_review'] = True
+        it['notes'].append(f'처음 {lead:.0f}초 말소리를 글자로 못 받음 (첫 인사인지 확인)')
+        say(f'  {it["item_no"]}번 기사 처음에 글자로 못 받은 말소리 {lead:.1f}초가 있어요. 빼지 않고 ★확인으로 남깁니다.')
+
+def drop_opening(items, transcript, anchors=(), look=240.0):
+    """방송 첫 인사("시청자 여러분 안녕하십니까 … 뉴스 시작합니다") 앞은 오프닝(로고, 주요 뉴스 예고)이라 클립에서 뺍니다.
+    예: U8rA3Uen8HA 8뉴스는 0:09~0:57 이 오늘의 주요 뉴스 예고, 0:57 에 첫 인사.
+    인사가 자막에 없으면 (CQzGtbpYDSw: 예고 0:01~1:02 뒤 인사 없이 바로 첫 기사) 앵커 얼굴이 처음 나온 곳을 씁니다.
+    예고에는 앵커 화면이 나오지 않고, 첫 기사는 앵커 소개로 시작합니다."""
+    first = next((x for x in sorted(transcript, key=lambda x: x['start_sec'])
+                  if x['start_sec'] < look and GREETING.search(x['text'])), None)
+    slack = 0.0
+    if first is not None:
+        g = first['start_sec']
+    else:
+        slack = 3.0              # 얼굴 찾기는 1초쯤 늦을 수 있음 -> 바로 앞에서 시작하는 기사는 그대로
+        starts = sorted(a['start_sec'] for a in anchors if a['start_sec'] < look)
+        if not starts:
+            return items
+        g = starts[0]
+        talk_before = sum(x['end_sec'] - x['start_sec'] for x in transcript if x['end_sec'] <= g + 0.5)
+        if talk_before < 10.0:   # 앵커 앞에 말이 거의 없으면 예고가 아님 (음악·로고뿐) -> 원래대로
+            return items
+    out = []
+    for it in items:
+        if it['end_sec'] <= g + 0.5:
+            say(f'  {fmt_time(it["start_sec"])}~{fmt_time(it["end_sec"])} 은 첫 인사 앞(오프닝·예고)이라 뺐습니다: {it.get("title") or ""}')
+            continue
+        if it['start_sec'] < g - slack:
+            it = dict(it, start_sec=round(g, 3), notes=it['notes'] + ['첫 인사 앞 오프닝 뺌'])
+        out.append(it)
+    for n, it in enumerate(out, 1):
+        it['item_no'] = n
+    return out
+
+
+def same_topic(a, b, share=0.5):
+    ta, tb = set(tokens(a or '')), set(tokens(b or ''))
+    return bool(ta and tb) and len(ta & tb) / len(ta | tb) >= share
+
+
+def merge_same_topic(items, transcript, signoff_re):
+    """기자 끝인사 없이 끝난 기사 바로 뒤에 같은 주제(제목이 거의 같음)의 기사가 오면 하나로 합칩니다.
+    예: 앵커 소개 "호남권 반도체 국가산업단지…" + 리포트 "호남권 반도체 국가산단…" 이 두 기사로 나뉨."""
+    out = []
+    for it in items:
+        prev = out[-1] if out else None
+        if prev and abs(prev['end_sec'] - it['start_sec']) < 0.05 and same_topic(prev['title'], it['title']):
+            text = ' '.join(x['text'] for x in transcript if prev['start_sec'] - 0.3 <= x['start_sec'] < prev['end_sec'])
+            if not signoff_re.search(text):
+                say(f'  {fmt_time(it["start_sec"])} 기사는 앞 기사와 같은 주제라 합쳤습니다: {it["title"]}')
+                out[-1] = dict(prev, end_sec=it['end_sec'], spans=prev['spans'] + it['spans'],
+                               title=it['title'] if len(it['spans']) > len(prev['spans']) else prev['title'],
+                               confidence=min(prev['confidence'], it['confidence']),
+                               needs_review=prev['needs_review'] or it['needs_review'],
+                               exceptions=sorted(set(prev['exceptions'] + it['exceptions'])),
+                               notes=prev['notes'] + it['notes'] + ['같은 주제 합침'])
+                continue
+        out.append(it)
+    for n, it in enumerate(out, 1):
+        it['item_no'] = n
+    return out
 
 
 def merge_short_items(items, transcript, signoff_re, min_sec=15.0):
@@ -744,7 +903,7 @@ def apply_boundaries(items, moved):
     return out
 
 
-def cut_items(config, video, items, out_b, silences, duration, transcript=()):
+def cut_items(config, video, items, out_b, silences, duration, transcript=(), anchors=()):
     """기사 경계마다: 말과 말 사이 틈(Silero VAD)을 찾고, 그 틈 안에서 화면이 바뀌는 프레임(TransNet V2)에서 자릅니다."""
     import boundary_tools as bt
     speech, method = bt.vad_speech(config, video, out_b, duration)
@@ -764,7 +923,8 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=()):
 
     moved, how, counts = {}, {}, {}
     for t in boundary_times(items, duration):
-        cut, kind, _ = bt.choose_cut(t, speech, shot_find)
+        hints = [a['start_sec'] for a in anchors if abs(a['start_sec'] - t) <= 3.0]  # 앵커 얼굴이 나타난 곳
+        cut, kind, _ = bt.choose_cut(t, speech, shot_find, hints=hints)
         moved[t], how[t] = cut, kind
         counts[kind] = counts.get(kind, 0) + 1
     say(f'  경계 {len(moved)}곳 ({"Silero VAD" if method == "silero" else "소리 크기"} + '
@@ -1105,6 +1265,7 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
     hashes = frame_hashes(config, video, out_b)
     fillers = detect_fillers(config, hashes, params)
     speech = vad_or_none(config, video, out_b, duration)
+    transcript, _ = fill_transcript_holes(config, video, out_b, transcript, speech)
     transcript, moved = fit_to_speech(transcript, speech)
     if moved:
         say(f'  자막 시각 {moved}줄을 실제 말소리에 맞췄습니다 (whisper 는 앞의 음악·무음까지 문장에 붙이는 일이 있음)')
@@ -1171,8 +1332,11 @@ def cmd_run(args):
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
     items = assemble(spans, decisions, params['review_below'])
+    items = drop_opening(items, transcript, seg_doc.get('anchor_intervals', []))
     items = merge_short_items(items, transcript, co.SIGNOFF)
-    items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript)
+    items = merge_same_topic(items, transcript, co.SIGNOFF)
+    items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript,
+                      anchors=seg_doc.get('anchor_intervals', []))
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
                                        'llm': llm_label, 'vision': vision_label, 'items': items})
