@@ -552,3 +552,27 @@ def test_mp4_is_cut_by_exact_frame_count():
     assert cmd[cmd.index('-frames:v') + 1] == '1002' and '-filter_complex' not in cmd
     card = co.mp4_command('ffmpeg', 'b.mp4', seek, length, 'o.mp4', (1280, 720), None, 'end.mp4', frames=n)
     assert 'trim=end_frame=1002' in card[card.index('-filter_complex') + 1]
+
+
+def test_greeting_in_same_line_as_intro_only_greeting_removed():
+    """12-16 INYeEb2VObg: whisper 한 줄 = 'KBC 8시 뉴스 시작합니다. 광주권 쓰레기 소각장 부지가 광산구'.
+    인사만 빼고 기사 소개는 남겨야 함. 말소리 덩어리: 9.5-10.9 (인사), 11.3-13.4, 14.7-19.1."""
+    tr = [{'start_sec': 9.17, 'end_sec': 16.17, 'text': 'KBC 8시 뉴스 시작합니다. 광주권 쓰레기 소각장 부지가 광산구'},
+          {'start_sec': 16.45, 'end_sec': 21.45, 'text': '삼거동으로 정해진 가운데 주민 수용성이 최대 관건입니다.'}]
+    speech = [(9.5, 10.9), (11.3, 13.4), (14.7, 19.1), (19.6, 22.6)]
+    items = [{'item_no': 1, 'start_sec': 7.774, 'end_sec': 132.9, 'notes': []}]
+    uc.drop_greetings(items, tr, speech)
+    assert items[0]['start_sec'] == 10.9                    # 인사 덩어리 끝 (틈 10.9~11.3 안에서 다시 자름)
+    words = [[9.5, 9.9, ' KBC'], [9.9, 10.2, ' 8시'], [10.2, 10.4, ' 뉴스'], [10.4, 10.85, ' 시작합니다.'],
+             [11.3, 11.8, ' 광주권'], [11.8, 12.3, ' 쓰레기']]
+    items = [{'item_no': 1, 'start_sec': 7.774, 'end_sec': 132.9, 'notes': []}]
+    uc.drop_greetings(items, [dict(tr[0], words=words), tr[1]], None)
+    assert items[0]['start_sec'] == 10.85                   # 단어 시각이 있으면 그걸로
+
+
+def test_pause_inside_a_sentence_is_not_a_candidate():
+    """같은 방송: 앵커가 소개 문장 중간(14.7초)에 숨 고른 곳이 후보가 되어 소개가 두 기사로 쪼개짐."""
+    tr = [{'start_sec': 9.17, 'end_sec': 16.17, 'text': 'KBC 8시 뉴스 시작합니다. 광주권 쓰레기 소각장 부지가 광산구'}]
+    assert uc.mid_sentence(14.72, tr) and not uc.mid_sentence(16.4, tr)
+    cands = uc.gather_candidates({'segments': []}, [(13.4, 14.72)], tr, [], [], 60.0, P, co.SIGNOFF)
+    assert [c['time_sec'] for c in cands] == [0.0]
