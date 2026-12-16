@@ -217,14 +217,25 @@ class ShotFinder:
             ok = (starts >= lo - pad) & (starts <= hi + pad)
             if not ok.any():
                 return None
-            i = int(np.argmax(np.where(ok, single, -1.0)))
-            if single[i] < SHOT_MIN_SCORE:
+            i = last_peak(np.where(ok, single, -1.0), SHOT_MIN_SCORE)
+            if i is None:
                 return None
             return round(float(starts[i]), 3), round(float(single[i]), 3)
         import segment_broadcast as sb
         frames, first = sb.read_gray_frames(self.video['local_media'], lo, hi - lo, self.fps, self.ffmpeg)
         found = sb.find_cut(frames, first, self.fps, 2.5)
         return (found[0], found[2]) if found else None
+
+
+def last_peak(scores, min_score):
+    """틈 안 화면 전환이 여러 번이면 마지막 것 (= 새 기사로 넘어가는 전환).
+    예: CQzGtbpYDSw 12:01 노란 테이프 -> (721.087) 경찰차 4프레임 -> (721.22) 앵커.
+    가장 센 전환(721.087)을 고르면 다음 기사 처음에 앞 기사 화면 4프레임이 남음.
+    한 전환 안에서 이웃 프레임도 점수가 조금 높으므로 '봉우리'(양옆보다 높은 곳)만 셉니다."""
+    s = np.asarray(scores, dtype=np.float32)
+    peaks = [i for i in range(len(s)) if s[i] >= min_score
+             and (i == 0 or s[i] >= s[i - 1]) and (i == len(s) - 1 or s[i] > s[i + 1])]
+    return peaks[-1] if peaks else None
 
 
 # ---------------------------------------------------------------- 3. 경계 하나 정하기

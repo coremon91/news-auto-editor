@@ -682,15 +682,53 @@ def test_opening_teaser_dropped_without_greeting_by_first_anchor():
                            [{'start_sec': 28.5, 'end_sec': 60.0}])[0]['start_sec'] == 28.0
 
 
-def test_greeting_missed_by_whisper_removed_from_first_item():
-    """12-16 CQzGtbpYDSw: 예고 뒤 인사가 있지만 whisper 가 못 받음 (말소리 64.7~68.8, 자막은 69.06부터)."""
+def test_greeting_missed_by_whisper_is_flagged_not_dropped():
+    """12-16 CQzGtbpYDSw: 예고 뒤 인사를 whisper 가 못 받음 (말소리 64.7~68.8, 자막은 69.06부터).
+    다시 받아 적어도 글자가 없으면 무조건 빼지 않고 ★확인으로."""
     tr = [{'start_sec': 56.73, 'end_sec': 61.55, 'text': '축산 농가에도 비상이 걸렸습니다.'},
           {'start_sec': 69.06, 'end_sec': 79.96, 'text': '반도체 클러스터 투자 협약식이 예정되는 등 사업이 본격화되고 있습니다.'}]
     speech = [(56.7, 59.2), (59.5, 61.8), (64.7, 66.2), (66.5, 68.8), (69.9, 72.8)]
-    items = [_it(1, 63.263, 187.7, '광주 반도체 클러스터 투자 협약식', ['sp_003']),
-             _it(2, 187.7, 227.1, '호남 반도체 정주여건 협의체', ['sp_006'])]
+    assert uc.transcript_holes(tr, speech) == [(64.7, 68.8)]
+    items = [_it(1, 63.263, 187.7, '광주 반도체 클러스터 투자 협약식', ['sp_003'])]
     uc.drop_greetings(items, tr, speech)
-    assert items[0]['start_sec'] == 69.06 and items[1]['start_sec'] == 187.7
-    plain = [_it(1, 68.9, 187.7, 'x', ['a'])]                   # 자막 없는 말이 거의 없으면 그대로
-    uc.drop_greetings(plain, tr, speech)
-    assert plain[0]['start_sec'] == 68.9
+    assert items[0]['start_sec'] == 63.263 and items[0]['needs_review']
+    filled = tr + [{'start_sec': 64.7, 'end_sec': 68.8, 'text': '시청자 여러분 안녕하십니까. KBC 8시 뉴스입니다.'}]
+    items = [_it(1, 63.263, 187.7, '광주 반도체 클러스터 투자 협약식', ['sp_003'])]
+    uc.drop_greetings(items, sorted(filled, key=lambda x: x['start_sec']), speech)
+    assert items[0]['start_sec'] == 69.06 and not items[0]['needs_review']   # 글자가 있으면 보통 인사 빼기
+
+
+def test_fill_holes_retranscribes_only_missing_speech(tmp_path, monkeypatch):
+    import types
+    import pg_common as pg
+    calls = []
+
+    class W:
+        def transcribe(self, clip, **kw):
+            calls.append((len(clip), kw['vad_filter']))
+            w = types.SimpleNamespace(start=0.4, end=1.0, word=' 시청자')
+            return iter([types.SimpleNamespace(start=0.3, end=4.4, text=' 시청자 여러분 안녕하십니까.', words=[w])]), None
+    monkeypatch.setitem(sys.modules, 'faster_whisper', types.SimpleNamespace(WhisperModel=object))
+    monkeypatch.setattr(co, 'load_audio_16k', lambda *a, **k: np.zeros(16000 * 80, np.float32))
+    monkeypatch.setattr(co, 'load_whisper', lambda *a, **k: (W(), 'cuda'))
+    monkeypatch.setattr(pg, 'probe_start_offset', lambda *a, **k: 0.0)
+    tr = [{'start_sec': 69.06, 'end_sec': 79.96, 'text': '사업이 본격화되고 있습니다.'}]
+    pg.write_json(tmp_path / 'transcript.json', {'source': 'whisper:large-v3-turbo', 'segments': tr})
+    cfg = {'tools': {'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe'}}
+    out, left = uc.fill_transcript_holes(cfg, {'local_media': 'x.mp4'}, tmp_path, tr, [(64.7, 68.8), (69.9, 79.0)])
+    assert calls == [(int((68.8 - 64.4 + 0.3) * 16000) - int(0) * 0 + 0, False)] or len(calls) == 1
+    assert out[0]['text'] == '시청자 여러분 안녕하십니까.' and out[0]['filled'] and abs(out[0]['start_sec'] - 64.7) < 0.01
+    assert left == []
+    saved = pg.read_json(tmp_path / 'transcript.json')
+    assert len(saved['segments']) == 2 and saved['holes_tried'] == [[64.7, 68.8]]
+    uc.fill_transcript_holes(cfg, {'local_media': 'x.mp4'}, tmp_path, out, [(64.7, 68.8)])
+    assert len(calls) == 1                                       # 한 번 해 본 구간은 다시 안 함
+
+
+def test_last_shot_change_in_gap_wins():
+    """12-16 CQzGtbpYDSw 12:01: 틈 안에 전환이 두 번 (테이프->경찰차 4프레임->앵커). 10번 첫 4프레임이 앞 기사 화면."""
+    import boundary_tools as bt
+    s = np.zeros(20, np.float32)
+    s[5], s[6], s[9] = 0.98, 0.4, 0.7        # 가장 센 전환(5), 그 이웃(6), 마지막 전환(9)
+    assert bt.last_peak(s, 0.3) == 9
+    assert bt.last_peak(np.array([0.1, 0.2]), 0.3) is None

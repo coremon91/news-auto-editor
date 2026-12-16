@@ -142,6 +142,89 @@ def vad_or_none(config, video, out_b, duration):
     return speech
 
 
+def transcript_holes(transcript, speech, join=0.6, min_sec=1.0):
+    """말소리(Silero VAD)는 있는데 자막이 하나도 없는 구간들 [(시작, 끝)]."""
+    if not speech:
+        return []
+    talk = [(x['start_sec'], x['end_sec']) for x in transcript]
+    bare = []
+    for a, b in speech:
+        covered = sum(max(0.0, min(b, y) - max(a, x)) for x, y in talk)
+        if covered < 0.3 * (b - a):
+            bare.append((a, b))
+    groups = []
+    for a, b in bare:
+        if groups and a - groups[-1][1] <= join:
+            groups[-1] = (groups[-1][0], b)
+        else:
+            groups.append((a, b))
+    return [(round(a, 3), round(b, 3)) for a, b in groups if b - a >= min_sec]
+
+
+# whisper 가 음악·잡음에서 지어내는 흔한 문장 (다시 받아 적을 때 버림)
+HALLUCINATION = re.compile(r'(시청해\s*주셔서|구독|좋아요|자막\s*(?:제공|제작)|MBC\s*뉴스|이\s*시각\s*세계)')
+
+
+def fill_transcript_holes(config, video, out_b, transcript, speech):
+    """whisper 가 놓친 말소리 구간만 다시 받아 적습니다 (그 구간만 잘라서, 자체 무음 거르기 없이).
+    whisper 는 배경음악이 깔리거나 직전 문장에 끌려가면 짧은 말을 통째로 빼먹는 일이 있음
+    (예: CQzGtbpYDSw 첫 인사 64.7~68.8초). 규칙으로 '무조건 빼기' 대신 진짜 글자를 얻어서 판단하게 합니다.
+    돌려줌: (고친 자막, 아직 못 받은 구간)."""
+    import cut_one_broadcast as co
+    holes = transcript_holes(transcript, speech)
+    path = out_b / 'transcript.json'
+    data = pg.read_json(path) if path.exists() else {}
+    tried = {tuple(h) for h in data.get('holes_tried', [])}
+    todo = [h for h in holes if h not in tried]
+    source = str(data.get('source', ''))
+    if not todo:
+        return transcript, holes
+    if not source.startswith('whisper:'):
+        say(f'  자막이 없는 말소리 {len(todo)}곳. whisper 로 받은 자막이 아니라서 다시 받아 적지 않습니다.')
+        return transcript, holes
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return transcript, holes
+    say(f'  whisper 가 놓친 말소리 {len(todo)}곳을 다시 받아 적습니다: '
+        + ', '.join(f'{fmt_time(a)}~{fmt_time(b)}' for a, b in todo[:6]))
+    audio = co.load_audio_16k(video['local_media'], config['tools']['ffmpeg'])
+    offset = pg.probe_start_offset(video['local_media'], config['tools']['ffprobe'])
+    model, _ = co.load_whisper(WhisperModel, source.split(':', 1)[1])
+    added = []
+    for a, b in todo:
+        lo = max(0.0, a - offset - 0.3)
+        hi = b - offset + 0.3
+        clip = audio[int(lo * co.WHISPER_RATE):int(hi * co.WHISPER_RATE)]
+        try:
+            pieces, _ = model.transcribe(clip, language='ko', vad_filter=False, condition_on_previous_text=False,
+                                         word_timestamps=True)
+            pieces = list(pieces)
+        except (RuntimeError, ValueError) as e:
+            say(f'    {fmt_time(a)} 다시 받아 적기 실패: {str(e)[:80]}')
+            continue
+        for pc in pieces:
+            text = pc.text.strip()
+            if (not text or HALLUCINATION.search(text) or getattr(pc, 'no_speech_prob', 0.0) > 0.8
+                    or getattr(pc, 'avg_logprob', 0.0) < -1.2):   # 지어낸 글자로 보이면 버림
+                continue
+            base = lo + offset
+            seg = {'start_sec': round(base + pc.start, 3), 'end_sec': round(base + pc.end, 3), 'text': text,
+                   'filled': True}
+            words = [[round(base + w.start, 3), round(base + w.end, 3), w.word] for w in (pc.words or [])]
+            if words:
+                seg['words'] = words
+            added.append(seg)
+            say(f'    {fmt_time(seg["start_sec"])} "{text[:40]}"')
+    transcript = sorted(list(transcript) + added, key=lambda x: x['start_sec'])
+    data['segments'] = sorted(data.get('segments', []) + added, key=lambda x: x['start_sec'])
+    data['holes_tried'] = sorted(tried | set(todo))
+    pg.write_json(path, data)
+    left = transcript_holes(transcript, speech)
+    say(f'  다시 받아 적은 줄 {len(added)}개. 아직 글자가 없는 말소리 {len(left)}곳.')
+    return transcript, left
+
+
 def fit_to_speech(transcript, speech, slack=1.0):
     """whisper 자막 줄의 시작·끝을 실제 말소리(Silero VAD)에 맞춥니다.
     예: '학령 인구 감소로…' 줄이 356.9초에 시작한다고 나오지만 356.8~368.0초는 말소리 없는 필러 영상,
@@ -586,7 +669,7 @@ def keep_signoffs(spans, decisions, views, signoff_re, max_len=20.0):
     return decisions
 
 
-GREETING = re.compile(r'(여러분[\s,.]*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*\s*시작(?:합니다|하겠습니다))')
+GREETING = re.compile(r'(여러분[\s,.]*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*?\s*(?:시작(?:합니다|하겠습니다)|입니다))')
 
 
 def greeting_end(seg, speech):
@@ -654,9 +737,8 @@ def drop_greetings(items, transcript, speech=None, within=6.0):
 
 
 def drop_unheard_greeting(it, segs, speech, look=240.0, max_lead=12.0):
-    """첫 기사 처음에 말소리는 있는데 자막이 없으면 whisper 가 놓친 첫 인사로 봅니다.
-    예: CQzGtbpYDSw 앵커 화면 64.1초, 말소리 64.7~68.8초 (자막 없음 = "안녕하십니까…"), 자막은 69.1초부터.
-    -> 첫 자막 줄부터 기사 시작 (정확한 자리는 뒤에서 말소리 틈 + 화면 전환으로)."""
+    """첫 기사 처음에 말소리는 있는데 (다시 받아 적어도) 자막이 없으면, 빼지 않고 사람 확인(★)으로 넘깁니다.
+    예전에는 '첫 인사'로 보고 무조건 뺐지만, 진짜 기사 소개일 수도 있어서 위험함."""
     if it['start_sec'] > look:
         return
     first = next((x for x in segs if x['start_sec'] >= it['start_sec'] - 0.5), None)
@@ -664,11 +746,9 @@ def drop_unheard_greeting(it, segs, speech, look=240.0, max_lead=12.0):
         return
     lead = sum(max(0.0, min(b, first['start_sec']) - max(a, it['start_sec'])) for a, b in speech)
     if lead >= 1.5:
-        it['start_sec'] = round(first['start_sec'], 3)
-        it['notes'].append('방송 시작 인사 뺌')
-        say(f'  {it["item_no"]}번 기사 처음에 자막 없는 말소리 {lead:.1f}초 (첫 인사로 봄)를 뺐습니다. '
-            f'{fmt_time(first["start_sec"])}부터: "{first["text"][:30]}"')
-
+        it['needs_review'] = True
+        it['notes'].append(f'처음 {lead:.0f}초 말소리를 글자로 못 받음 (첫 인사인지 확인)')
+        say(f'  {it["item_no"]}번 기사 처음에 글자로 못 받은 말소리 {lead:.1f}초가 있어요. 빼지 않고 ★확인으로 남깁니다.')
 
 def drop_opening(items, transcript, anchors=(), look=240.0):
     """방송 첫 인사("시청자 여러분 안녕하십니까 … 뉴스 시작합니다") 앞은 오프닝(로고, 주요 뉴스 예고)이라 클립에서 뺍니다.
@@ -1185,6 +1265,7 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
     hashes = frame_hashes(config, video, out_b)
     fillers = detect_fillers(config, hashes, params)
     speech = vad_or_none(config, video, out_b, duration)
+    transcript, _ = fill_transcript_holes(config, video, out_b, transcript, speech)
     transcript, moved = fit_to_speech(transcript, speech)
     if moved:
         say(f'  자막 시각 {moved}줄을 실제 말소리에 맞췄습니다 (whisper 는 앞의 음악·무음까지 문장에 붙이는 일이 있음)')
