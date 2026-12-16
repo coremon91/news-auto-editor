@@ -576,3 +576,27 @@ def test_pause_inside_a_sentence_is_not_a_candidate():
     assert uc.mid_sentence(14.72, tr) and not uc.mid_sentence(16.4, tr)
     cands = uc.gather_candidates({'segments': []}, [(13.4, 14.72)], tr, [], [], 60.0, P, co.SIGNOFF)
     assert [c['time_sec'] for c in cands] == [0.0]
+
+
+def test_untranscribed_speech_is_not_a_filler():
+    """12-16 INYeEb2VObg 08:51: whisper 가 놓친 11초 (VAD 로는 말소리) 를 '필러'로 보고 7번 기사 끝이 잘림."""
+    quiet, heard = uc.split_heard([(531.3, 542.8), (0.0, 7.8)], [(529.7, 531.9), (532.3, 542.6), (9.5, 10.9)])
+    assert heard == [(531.3, 542.8)] and quiet == [(0.0, 7.8)]
+    assert uc.split_heard([(1.0, 5.0)], None) == ([(1.0, 5.0)], [])
+
+
+def test_short_intro_item_joins_next_item():
+    """같은 방송: '농촌 학교들이 존립 위기를 겪고 있는데요.' (9초) 가 따로 6번 기사가 됨."""
+    def item(no, a, b, title, spans):
+        return {'item_no': no, 'start_sec': a, 'end_sec': b, 'title': title, 'spans': spans, 'notes': [],
+                'exceptions': ['no_anchor_intro'], 'confidence': 0.95, 'needs_review': False}
+    tr = [{'start_sec': 321.5, 'end_sec': 350.0, 'text': '광주FC 잔류. KBC 홍길동입니다.'},
+          {'start_sec': 356.92, 'end_sec': 366.5, 'text': '작은 농촌 학교들이 존립 위기를 겪고 있는데요.'},
+          {'start_sec': 371.48, 'end_sec': 376.98, 'text': '화순 초등학교는 영화 제작으로 도전에 나섰습니다.'}]
+    items = [item(1, 321.5, 356.92, '광주FC', ['a']), item(2, 356.92, 366.7, '농촌 학교', ['b']),
+             item(3, 366.7, 532.1, '화순 영화 교육', ['c', 'd'])]
+    items[0]['end_sec'] = 340.0                                 # 끝인사 있는 짧지 않은 기사는 그대로
+    out = uc.merge_short_items(items, tr, co.SIGNOFF)
+    assert [(i['item_no'], i['start_sec'], i['end_sec'], i['title']) for i in out] == [
+        (1, 321.5, 340.0, '광주FC'), (2, 356.92, 532.1, '화순 영화 교육')]
+    assert out[1]['spans'] == ['b', 'c', 'd'] and out[1]['exceptions'] == []
