@@ -534,6 +534,28 @@ def keep_signoffs(spans, decisions, views, signoff_re, max_len=20.0):
     return decisions
 
 
+GREETING = re.compile(r'(여러분\s*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*\s*시작(?:합니다|하겠습니다))')
+
+
+def drop_greetings(items, transcript, within=6.0, max_len=8.0):
+    """기사 처음에 붙은 방송 시작 인사("여러분 안녕하십니까. KBC 모닝와이드 시작합니다.")를 뺍니다.
+    인사 문장 다음 문장이 시작하는 곳을 기사 시작으로 (정확한 자리는 뒤에서 말소리 틈으로 다시 맞춤)."""
+    segs = sorted(transcript, key=lambda x: x['start_sec'])
+    for it in items:
+        for i, seg in enumerate(segs):
+            if seg['start_sec'] < it['start_sec'] - 0.5:
+                continue
+            if seg['start_sec'] > it['start_sec'] + within:
+                break
+            if (GREETING.search(seg['text']) and seg['end_sec'] - seg['start_sec'] <= max_len
+                    and i + 1 < len(segs) and segs[i + 1]['start_sec'] < it['end_sec']):
+                it['start_sec'] = round(segs[i + 1]['start_sec'], 3)
+                it['notes'].append('방송 시작 인사 뺌')
+                say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다: "{seg["text"][:30]}"')
+            break
+    return items
+
+
 def assemble(spans, decisions, review_below):
     """구간 판단 -> 기사 목록. 필러 뒤에 같은 기사가 이어지면 필러도 그 기사 안에 둡니다."""
     items, cur, pending = [], None, []
@@ -1007,6 +1029,7 @@ def cmd_run(args):
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
     items = assemble(spans, decisions, params['review_below'])
+    items = drop_greetings(items, transcript)
     items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'])
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
