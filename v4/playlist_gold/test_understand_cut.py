@@ -517,3 +517,15 @@ def test_transnet_input_goes_to_model_device(monkeypatch):
     f.method, f._model, f.device = 'transnet', Fake(), 'meta'   # 'meta' = 그래픽카드 대신 쓰는 가짜 장치
     f.scores(1.0, 2.0)
     assert seen == ['meta']
+
+
+def test_candidate_pulled_back_to_sentence_start():
+    """12-16 Mvjevt1uwLM 14:57: 새 단신 첫 문장(897.2초) 뒤 1.4초에 앵커 얼굴 -> 첫 문장이 앞 기사로 들어가 '같은 기사'로 판단됨."""
+    tr = [{'start_sec': 886.8, 'end_sec': 896.9, 'text': '일원화할 방침입니다.'},
+          {'start_sec': 897.2, 'end_sec': 912.8, 'text': 'AI 산업 핵심 거점으로 육성합니다.'}]
+    assert uc.sentence_start(898.63, tr, 2.5) == 897.2
+    assert uc.sentence_start(905.0, tr, 2.5) == 905.0          # 문장 한참 안쪽이면 그대로
+    assert uc.sentence_start(897.0, tr, 2.5) == 897.0          # 말 사이 틈이면 그대로
+    seg_doc = {'segments': [{'segment_id': 's', 'start_sec': 898.63, 'end_sec': 960.0}]}
+    cands = uc.gather_candidates(seg_doc, [], tr, [], [], 965.0, P, co.SIGNOFF)
+    assert [c['time_sec'] for c in cands] == [0.0, 897.2]
