@@ -889,11 +889,26 @@ def card_paths(config, rules):
 HALF_FRAME = 0.5 * 1001 / 30000
 
 
-def mp4_command(ffmpeg, src, start, length, dest, size, head_card=None, end_card=None):
-    """방송 [start, start+length) 를 자르고, 있으면 앞/끝 공통 화면을 붙여 MP4 하나로."""
+def frame_span(start, end, fps):
+    """[start, end) 를 프레임 번호로. 돌려줌: (찾아갈 시각, 프레임 수, 길이 초).
+    찾아갈 시각은 첫 프레임보다 반 프레임 앞 -> 첫 프레임이 빠지지도, 앞 프레임이 끼지도 않음."""
+    k0 = int(round(start * fps))
+    k1 = max(k0 + 1, int(round(end * fps)))
+    return max(0.0, (k0 - 0.5) / fps), k1 - k0, (k1 - k0) / fps
+
+
+def mp4_command(ffmpeg, src, start, length, dest, size, head_card=None, end_card=None, frames=None):
+    """방송 [start, start+length) 를 자르고, 있으면 앞/끝 공통 화면을 붙여 MP4 하나로.
+    frames 를 주면 영상은 정확히 그 프레임 수만 (ffmpeg 의 -t 만으로는 끝에 다음 장면 1프레임이 끼어듦)."""
     enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k',
            '-movflags', '+faststart', str(dest)]
-    body = ['-ss', f'{start:.3f}', '-t', f'{length:.3f}', '-i', str(src)]
+    if frames:
+        body = ['-ss', f'{start:.6f}', '-i', str(src)]
+        if not head_card and not end_card:
+            return [ffmpeg, '-nostdin', '-v', 'error', '-y'] + body + ['-frames:v', str(int(frames)),
+                                                                      '-t', f'{length:.6f}'] + enc
+    else:
+        body = ['-ss', f'{start:.3f}', '-t', f'{length:.3f}', '-i', str(src)]
     if not head_card and not end_card:
         return [ffmpeg, '-nostdin', '-v', 'error', '-y'] + body + enc
     cmd = [ffmpeg, '-nostdin', '-v', 'error', '-y']
@@ -910,9 +925,13 @@ def mp4_command(ffmpeg, src, start, length, dest, size, head_card=None, end_card
     w, h = size
     chains = []
     for i in parts:
-        chains.append(f'[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,'
+        vtrim = atrim = ''
+        if frames and i == body_index:
+            vtrim = f'trim=end_frame={int(frames)},setpts=PTS-STARTPTS,'
+            atrim = f'atrim=end={length:.6f},asetpts=PTS-STARTPTS,'
+        chains.append(f'[{i}:v]{vtrim}scale={w}:{h}:force_original_aspect_ratio=decrease,'
                       f'pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30000/1001,format=yuv420p[v{i}]')
-        chains.append(f'[{i}:a]aresample=48000,aformat=channel_layouts=stereo[a{i}]')
+        chains.append(f'[{i}:a]{atrim}aresample=48000,aformat=channel_layouts=stereo[a{i}]')
     joined = ''.join(f'[v{i}][a{i}]' for i in parts)
     graph = ';'.join(chains) + f';{joined}concat=n={len(parts)}:v=1:a=1[v][a]'
     return cmd + ['-filter_complex', graph, '-map', '[v]', '-map', '[a]'] + enc
@@ -936,25 +955,37 @@ def step_mp4(config, video, items, out, rules=None):
     if head_card:
         say(f'  앞에 공통 화면을 붙입니다: {head_card.name}')
     size = video_size(video['local_media'], config['tools']['ffprobe'])
+    import boundary_tools as bt
+    fps = bt.video_fps(video['local_media'], config['tools']['ffprobe'])
     manifest = folder / 'made.json'
     made = pg.read_json(manifest) if manifest.exists() else {}
+    wanted = set()
     for it in items:
         name = re.sub(r'[\\/:*?"<>|]', '', it.get('title') or '')[:30].strip()
         dest = (
             folder
             / f'{it["item_no"]:02d}_{int(it["start_sec"]):05d}{("_" + name) if name else ""}.mp4'
         )
+        wanted.add(dest.name)
         key = [round(it['start_sec'], 3), round(it['end_sec'], 3),
-               head_card.name if head_card else None, end_card.name if end_card else None]
+               head_card.name if head_card else None, end_card.name if end_card else None, 'frames']
         if dest.exists() and made.get(dest.name) == key:
             continue
-        # 반 프레임 덜: 끝 시각 = 다음 기사의 첫 프레임이라, 그 프레임이 이 파일에 들어오지 않게
-        length = max(0.1, it['end_sec'] - it['start_sec'] - HALF_FRAME)
-        cmd = mp4_command(ffmpeg, video['local_media'], it['start_sec'], length, dest, size, head_card, end_card)
+        # 프레임 단위: 끝 시각 = 다음 기사의 첫 프레임이라, 그 프레임은 이 파일에 넣지 않음
+        seek, n, length = frame_span(it['start_sec'], it['end_sec'], fps)
+        cmd = mp4_command(ffmpeg, video['local_media'], seek, length, dest, size, head_card, end_card, frames=n)
         say(f'  MP4: {dest.name}')
         subprocess.run(cmd, check=True)
         made[dest.name] = key
         save(manifest, made)
+    # 예전 실행에서 만든 MP4 중 이번 기사 목록에 없는 것은 지움 (헷갈리지 않게). 우리가 만든 것만.
+    for name in sorted(set(made) - wanted):
+        old = folder / name
+        if old.exists():
+            old.unlink()
+            say(f'  예전 MP4 지움: {name}')
+        made.pop(name, None)
+    save(manifest, made)
 
 
 def broadcast_silences(config, video, out, cr=None):

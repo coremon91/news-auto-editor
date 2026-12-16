@@ -70,6 +70,7 @@ DEFAULTS = {
     'frames_per_request': 8,      # 화면 설명 한 번에 보낼 그림 수
     'frame_width': 512,
     'before_sec': 30.0,           # 판단할 때 볼 앞 시간표 길이
+    'sentence_look_back_sec': 2.5,  # 후보가 문장 시작보다 이만큼 늦으면 문장 시작으로 당김
     'span_view_sec': 45.0,        # 판단할 구간 안에서 볼 길이 (앞부분)
     'span_tail_sec': 12.0,        # 긴 구간이면 끝부분도 이만큼 같이 봄
     'few_shot': 4,                # 같이 보여 줄 과거 사례 수
@@ -165,10 +166,23 @@ def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration,
     out = []
     for g in groups:
         best = min(g, key=lambda x: (SOURCE_RANK.get(x[1], 9), x[0]))
-        out.append({'time_sec': best[0], 'sources': sorted({src for _, src in g})})
+        t = best[0] if best[1] == 'start' else sentence_start(best[0], transcript, params['sentence_look_back_sec'])
+        if out and t <= out[-1]['time_sec']:
+            t = best[0]
+        out.append({'time_sec': t, 'sources': sorted({src for _, src in g})})
     if out and out[0]['time_sec'] > 0:
         out.insert(0, {'time_sec': 0.0, 'sources': ['start']})
     return out
+
+
+def sentence_start(t, transcript, look_back):
+    """후보 t 가 말 한 문장의 한가운데면 그 문장 시작으로 당깁니다.
+    예: 앵커가 새 단신 첫 문장을 897.2초에 시작했는데 얼굴은 898.6초에 나옴 -> 897.2초.
+    그래야 새 주제 첫 문장이 앞 기사 쪽이 아니라 이번 구간 처음에 들어가 LLM이 새 기사로 봅니다."""
+    for seg in transcript:
+        if t - look_back <= seg['start_sec'] < t < seg['end_sec']:
+            return round(seg['start_sec'], 3)
+    return t
 
 
 def overlap(a0, a1, b0, b1):
@@ -518,6 +532,28 @@ def keep_signoffs(spans, decisions, views, signoff_re, max_len=20.0):
             dec.update(decision='same_item', note='기자 끝인사 → 앞 기사에 붙임')
             say(f'  {span["span_id"]} {fmt_time(span["start_sec"])}: 기자 끝인사라서 앞 기사 끝에 붙였습니다 (LLM은 빼기)')
     return decisions
+
+
+GREETING = re.compile(r'(여러분\s*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*\s*시작(?:합니다|하겠습니다))')
+
+
+def drop_greetings(items, transcript, within=6.0, max_len=8.0):
+    """기사 처음에 붙은 방송 시작 인사("여러분 안녕하십니까. KBC 모닝와이드 시작합니다.")를 뺍니다.
+    인사 문장 다음 문장이 시작하는 곳을 기사 시작으로 (정확한 자리는 뒤에서 말소리 틈으로 다시 맞춤)."""
+    segs = sorted(transcript, key=lambda x: x['start_sec'])
+    for it in items:
+        for i, seg in enumerate(segs):
+            if seg['start_sec'] < it['start_sec'] - 0.5:
+                continue
+            if seg['start_sec'] > it['start_sec'] + within:
+                break
+            if (GREETING.search(seg['text']) and seg['end_sec'] - seg['start_sec'] <= max_len
+                    and i + 1 < len(segs) and segs[i + 1]['start_sec'] < it['end_sec']):
+                it['start_sec'] = round(segs[i + 1]['start_sec'], 3)
+                it['notes'].append('방송 시작 인사 뺌')
+                say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다: "{seg["text"][:30]}"')
+            break
+    return items
 
 
 def assemble(spans, decisions, review_below):
@@ -993,6 +1029,7 @@ def cmd_run(args):
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
     items = assemble(spans, decisions, params['review_below'])
+    items = drop_greetings(items, transcript)
     items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'])
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),

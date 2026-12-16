@@ -517,3 +517,38 @@ def test_transnet_input_goes_to_model_device(monkeypatch):
     f.method, f._model, f.device = 'transnet', Fake(), 'meta'   # 'meta' = 그래픽카드 대신 쓰는 가짜 장치
     f.scores(1.0, 2.0)
     assert seen == ['meta']
+
+
+def test_candidate_pulled_back_to_sentence_start():
+    """12-16 Mvjevt1uwLM 14:57: 새 단신 첫 문장(897.2초) 뒤 1.4초에 앵커 얼굴 -> 첫 문장이 앞 기사로 들어가 '같은 기사'로 판단됨."""
+    tr = [{'start_sec': 886.8, 'end_sec': 896.9, 'text': '일원화할 방침입니다.'},
+          {'start_sec': 897.2, 'end_sec': 912.8, 'text': 'AI 산업 핵심 거점으로 육성합니다.'}]
+    assert uc.sentence_start(898.63, tr, 2.5) == 897.2
+    assert uc.sentence_start(905.0, tr, 2.5) == 905.0          # 문장 한참 안쪽이면 그대로
+    assert uc.sentence_start(897.0, tr, 2.5) == 897.0          # 말 사이 틈이면 그대로
+    seg_doc = {'segments': [{'segment_id': 's', 'start_sec': 898.63, 'end_sec': 960.0}]}
+    cands = uc.gather_candidates(seg_doc, [], tr, [], [], 965.0, P, co.SIGNOFF)
+    assert [c['time_sec'] for c in cands] == [0.0, 897.2]
+
+
+def test_opening_greeting_removed_from_first_item():
+    """12-16 Mvjevt1uwLM: 1번 기사가 '여러분 안녕하십니까. KBC 모닝와이드 시작합니다.' 로 시작 -> 빼야 함."""
+    tr = [{'start_sec': 28.9, 'end_sec': 32.6, 'text': '여러분 안녕하십니까. KBC 모닝와이드 시작합니다.'},
+          {'start_sec': 32.9, 'end_sec': 39.3, 'text': '화순 전남대병원이 상급종합병원 지위를 잃게 됐습니다.'},
+          {'start_sec': 140.0, 'end_sec': 145.0, 'text': '고흥에서 유자 수확을 시작합니다.'}]
+    items = [{'item_no': 1, 'start_sec': 28.128, 'end_sec': 137.9, 'notes': []},
+             {'item_no': 2, 'start_sec': 137.9, 'end_sec': 180.0, 'notes': []}]
+    uc.drop_greetings(items, tr)
+    assert items[0]['start_sec'] == 32.9 and items[0]['notes'] == ['방송 시작 인사 뺌']
+    assert items[1]['start_sec'] == 137.9                       # 기사 속 '시작합니다'는 그대로
+
+
+def test_mp4_is_cut_by_exact_frame_count():
+    """12-16: -t 만으로 자르면 끝에 다음 장면(앵커) 1프레임이 들어감 -> 프레임 수로 자름."""
+    fps = 30000 / 1001
+    seek, n, length = co.frame_span(390.257, 423.69, fps)
+    assert n == 1002 and abs(seek - 390.2399) < 1e-3 and abs(length - 33.4334) < 1e-3
+    cmd = co.mp4_command('ffmpeg', 'b.mp4', seek, length, 'o.mp4', (1280, 720), frames=n)
+    assert cmd[cmd.index('-frames:v') + 1] == '1002' and '-filter_complex' not in cmd
+    card = co.mp4_command('ffmpeg', 'b.mp4', seek, length, 'o.mp4', (1280, 720), None, 'end.mp4', frames=n)
+    assert 'trim=end_frame=1002' in card[card.index('-filter_complex') + 1]
