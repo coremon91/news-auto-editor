@@ -680,3 +680,17 @@ def test_opening_teaser_dropped_without_greeting_by_first_anchor():
     music_only = [_it(1, 28.0, 120.0, '첫 기사', ['a'])]          # 앵커 앞이 음악뿐이면 그대로
     assert uc.drop_opening(music_only, [{'start_sec': 29.0, 'end_sec': 33.0, 'text': '첫 기사 소개'}],
                            [{'start_sec': 28.5, 'end_sec': 60.0}])[0]['start_sec'] == 28.0
+
+
+def test_greeting_missed_by_whisper_removed_from_first_item():
+    """12-16 CQzGtbpYDSw: 예고 뒤 인사가 있지만 whisper 가 못 받음 (말소리 64.7~68.8, 자막은 69.06부터)."""
+    tr = [{'start_sec': 56.73, 'end_sec': 61.55, 'text': '축산 농가에도 비상이 걸렸습니다.'},
+          {'start_sec': 69.06, 'end_sec': 79.96, 'text': '반도체 클러스터 투자 협약식이 예정되는 등 사업이 본격화되고 있습니다.'}]
+    speech = [(56.7, 59.2), (59.5, 61.8), (64.7, 66.2), (66.5, 68.8), (69.9, 72.8)]
+    items = [_it(1, 63.263, 187.7, '광주 반도체 클러스터 투자 협약식', ['sp_003']),
+             _it(2, 187.7, 227.1, '호남 반도체 정주여건 협의체', ['sp_006'])]
+    uc.drop_greetings(items, tr, speech)
+    assert items[0]['start_sec'] == 69.06 and items[1]['start_sec'] == 187.7
+    plain = [_it(1, 68.9, 187.7, 'x', ['a'])]                   # 자막 없는 말이 거의 없으면 그대로
+    uc.drop_greetings(plain, tr, speech)
+    assert plain[0]['start_sec'] == 68.9

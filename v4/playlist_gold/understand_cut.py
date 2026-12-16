@@ -648,7 +648,26 @@ def drop_greetings(items, transcript, speech=None, within=6.0):
                 it['notes'].append('방송 시작 인사 뺌')
                 say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다 ({fmt_time(end)}부터): "{seg["text"][:30]}"')
             break
+    if items and speech and '방송 시작 인사 뺌' not in items[0]['notes']:
+        drop_unheard_greeting(items[0], segs, speech)
     return items
+
+
+def drop_unheard_greeting(it, segs, speech, look=240.0, max_lead=12.0):
+    """첫 기사 처음에 말소리는 있는데 자막이 없으면 whisper 가 놓친 첫 인사로 봅니다.
+    예: CQzGtbpYDSw 앵커 화면 64.1초, 말소리 64.7~68.8초 (자막 없음 = "안녕하십니까…"), 자막은 69.1초부터.
+    -> 첫 자막 줄부터 기사 시작 (정확한 자리는 뒤에서 말소리 틈 + 화면 전환으로)."""
+    if it['start_sec'] > look:
+        return
+    first = next((x for x in segs if x['start_sec'] >= it['start_sec'] - 0.5), None)
+    if first is None or first['start_sec'] - it['start_sec'] > max_lead:
+        return
+    lead = sum(max(0.0, min(b, first['start_sec']) - max(a, it['start_sec'])) for a, b in speech)
+    if lead >= 1.5:
+        it['start_sec'] = round(first['start_sec'], 3)
+        it['notes'].append('방송 시작 인사 뺌')
+        say(f'  {it["item_no"]}번 기사 처음에 자막 없는 말소리 {lead:.1f}초 (첫 인사로 봄)를 뺐습니다. '
+            f'{fmt_time(first["start_sec"])}부터: "{first["text"][:30]}"')
 
 
 def drop_opening(items, transcript, anchors=(), look=240.0):
