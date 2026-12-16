@@ -131,6 +131,52 @@ def no_talk_spans(silences, transcript, duration, min_sec):
     return out
 
 
+def vad_or_none(config, video, out_b, duration):
+    """Silero VAD 말소리 구간 (out_b/speech_vad.json 에 저장). 설치 안 돼 있으면 None."""
+    import boundary_tools as bt
+    try:
+        speech, _ = bt.vad_speech(config, video, out_b, duration)
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+        say(f'  (말소리 찾기 실패, 무음 기준으로만 봅니다: {str(e)[:80]})')
+        return None
+    return speech
+
+
+def fit_to_speech(transcript, speech, slack=1.0):
+    """whisper 자막 줄의 시작·끝을 실제 말소리(Silero VAD)에 맞춥니다.
+    예: '학령 인구 감소로…' 줄이 356.9초에 시작한다고 나오지만 356.8~368.0초는 말소리 없는 필러 영상,
+    실제 앵커 말은 368.0초부터. 줄 시작 뒤 slack 초 넘게 말이 없으면 첫 말소리로 당깁니다 (끝도 같게).
+    돌려줌: (고친 자막, 고친 줄 수)."""
+    if not speech:
+        return transcript, 0
+    out, moved = [], 0
+    for seg in transcript:
+        a, b = seg['start_sec'], seg['end_sec']
+        inside = [(max(a, x), min(b, y)) for x, y in speech if y > a and x < b]
+        if not inside:
+            out.append(seg)
+            continue
+        a2 = inside[0][0] if inside[0][0] - a > slack else a
+        b2 = inside[-1][1] if b - inside[-1][1] > slack else b
+        if (a2, b2) != (a, b):
+            moved += 1
+            seg = dict(seg, start_sec=round(a2, 3), end_sec=round(b2, 3), whisper_start_sec=a)
+        out.append(seg)
+    return out, moved
+
+
+def split_heard(no_talk, speech, share=0.3):
+    """자막이 없는 구간 중 사람 말소리(VAD)가 많은 곳은 필러가 아님 (whisper 가 놓친 인터뷰·기자 마무리 등).
+    돌려줌: (진짜 말 없는 구간, 말소리는 있는데 자막이 없는 구간)."""
+    if not speech:
+        return no_talk, []
+    quiet, heard = [], []
+    for a, b in no_talk:
+        talk = sum(max(0.0, min(b, y) - max(a, x)) for x, y in speech)
+        (heard if talk >= share * (b - a) else quiet).append((a, b))
+    return quiet, heard
+
+
 def next_onset(silences, t, limit=3.0):
     """t 바로 뒤에 소리가 다시 시작하는 시각 (t가 무음 속이면 그 무음의 끝)."""
     for a, b in silences:
@@ -147,7 +193,7 @@ def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration,
     if seg_doc.get('closing'):
         raw.append((seg_doc['closing']['start_sec'], 'face_closing'))
     for a, b in silences:
-        if b - a >= params['pause_candidate_sec'] and 0 < b < duration:
+        if b - a >= params['pause_candidate_sec'] and 0 < b < duration and not mid_sentence(b, transcript):
             raw.append((round(b, 3), 'pause'))
     for s in transcript:
         if signoff_re.search(s['text']):
@@ -173,6 +219,12 @@ def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration,
     if out and out[0]['time_sec'] > 0:
         out.insert(0, {'time_sec': 0.0, 'sources': ['start']})
     return out
+
+
+def mid_sentence(t, transcript, edge=1.0):
+    """t 가 자막 한 줄(문장)의 한가운데인가. 말하다 숨 고른 곳(긴 무음)은 기사 경계 후보로 쓰지 않음.
+    예: "KBC 8시 뉴스 시작합니다. 광주권 쓰레기 소각장 부지가 광산구 (1.3초 쉼) 삼거동으로..." """
+    return any(seg['start_sec'] + edge < t < seg['end_sec'] - 0.3 for seg in transcript)
 
 
 def sentence_start(t, transcript, look_back):
@@ -253,7 +305,7 @@ def screen_text(frame):
     return ', '.join(parts)
 
 
-KIND_KO = {'say': '말', 'screen': '화면', 'anchor': '화면', 'filler': '필러', 'music': '소리', 'pause': '소리'}
+KIND_KO = {'say': '말', 'voice': '말소리', 'screen': '화면', 'anchor': '화면', 'filler': '필러', 'music': '소리', 'pause': '소리'}
 
 
 def render_timeline(rows, start, end, origin):
@@ -537,23 +589,98 @@ def keep_signoffs(spans, decisions, views, signoff_re, max_len=20.0):
 GREETING = re.compile(r'(여러분\s*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*\s*시작(?:합니다|하겠습니다))')
 
 
-def drop_greetings(items, transcript, within=6.0, max_len=8.0):
-    """기사 처음에 붙은 방송 시작 인사("여러분 안녕하십니까. KBC 모닝와이드 시작합니다.")를 뺍니다.
-    인사 문장 다음 문장이 시작하는 곳을 기사 시작으로 (정확한 자리는 뒤에서 말소리 틈으로 다시 맞춤)."""
+def greeting_end(seg, speech):
+    """자막 한 줄이 방송 인사로 시작하면 인사가 끝나는 시각. 아니면 None.
+    단어 시각(whisper word_timestamps)이 있으면 그걸로, 없으면 말소리 덩어리(Silero VAD)에 글자 수를 나눠 맞춤."""
+    text = seg['text']
+    m = None
+    for m in GREETING.finditer(text):
+        pass
+    if m is None or GREETING.search(text).start() > 12:   # 앞에 "KBC 8시" 정도까지만
+        return None
+    rest = text[m.end():].lstrip(' .?!,')
+    if not rest:
+        return seg['end_sec']                        # 줄 전체가 인사
+    words = seg.get('words') or []
+    if words:
+        n, done = 0, None
+        for w0, w1, word in words:
+            n += len(word.replace(' ', ''))
+            if n >= len(text[:m.end()].replace(' ', '')):
+                done = w1
+                break
+        return done
+    if not speech:
+        return None
+    chunks = [(max(a, seg['start_sec']), min(b, seg['end_sec'])) for a, b in speech
+              if b > seg['start_sec'] and a < seg['end_sec']]
+    total = sum(b - a for a, b in chunks)
+    if len(chunks) < 2 or total <= 0:
+        return None
+    want = total * len(text[:m.end()].replace(' ', '')) / len(text.replace(' ', ''))
+    acc, best = 0.0, None
+    for a, b in chunks[:-1]:                         # 덩어리 끝(=말 사이 틈) 중 가장 가까운 곳
+        acc += b - a
+        if best is None or abs(acc - want) < abs(best[0] - want):
+            best = (acc, b)
+    return best[1]
+
+
+def drop_greetings(items, transcript, speech=None, within=6.0):
+    """기사 처음에 붙은 방송 시작 인사("여러분 안녕하십니까. KBC 모닝와이드 시작합니다.")만 뺍니다.
+    인사가 끝난 시각을 기사 시작으로 (정확한 자리는 뒤에서 말소리 틈 + 화면 전환으로 다시 맞춤).
+    인사와 기사 소개가 자막 한 줄에 같이 있어도 인사 부분만 뺍니다."""
     segs = sorted(transcript, key=lambda x: x['start_sec'])
     for it in items:
-        for i, seg in enumerate(segs):
+        for seg in segs:
             if seg['start_sec'] < it['start_sec'] - 0.5:
                 continue
             if seg['start_sec'] > it['start_sec'] + within:
                 break
-            if (GREETING.search(seg['text']) and seg['end_sec'] - seg['start_sec'] <= max_len
-                    and i + 1 < len(segs) and segs[i + 1]['start_sec'] < it['end_sec']):
-                it['start_sec'] = round(segs[i + 1]['start_sec'], 3)
+            end = greeting_end(seg, speech)
+            if end is None:
+                break
+            nxt = next((x['start_sec'] for x in segs if x['start_sec'] >= end - 0.05), None)
+            if end >= seg['end_sec'] - 0.05:          # 줄 전체가 인사 -> 다음 줄 시작
+                end = nxt
+            if end is not None and end < it['end_sec'] - 1.0:
+                it['start_sec'] = round(end, 3)
                 it['notes'].append('방송 시작 인사 뺌')
-                say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다: "{seg["text"][:30]}"')
+                say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다 ({fmt_time(end)}부터): "{seg["text"][:30]}"')
             break
     return items
+
+
+def merge_short_items(items, transcript, signoff_re, min_sec=15.0):
+    """15초도 안 되는 기사는 보통 다음 기사의 앵커 소개가 떨어져 나온 것 -> 바로 뒤 기사에 붙입니다.
+    예: "학령 인구 감소로 작은 농촌 학교들이 존립 위기를 겪고 있는데요." (9초) + 다음 기사.
+    기자 끝인사가 있는 짧은 기사(진짜 단신)는 그대로."""
+    out = []
+    i = 0
+    while i < len(items):
+        it = items[i]
+        nxt = items[i + 1] if i + 1 < len(items) else None
+        text = ' '.join(x['text'] for x in transcript if it['start_sec'] - 0.3 <= x['start_sec'] < it['end_sec'])
+        if it['end_sec'] - it['start_sec'] < min_sec and not text.strip():
+            say(f'  {fmt_time(it["start_sec"])}의 짧은 기사({it["end_sec"] - it["start_sec"]:.0f}초)는 말이 없어서 뺐습니다 (필러).')
+            i += 1
+            continue
+        if (nxt and it['end_sec'] - it['start_sec'] < min_sec and abs(nxt['start_sec'] - it['end_sec']) < 0.05
+                and not signoff_re.search(text)):
+            nxt = dict(nxt, start_sec=it['start_sec'], spans=it['spans'] + nxt['spans'],
+                       notes=nxt['notes'] + [f'앞의 짧은 소개({it["end_sec"] - it["start_sec"]:.0f}초)를 붙임'],
+                       confidence=min(it['confidence'], nxt['confidence']),
+                       exceptions=sorted(set(it['exceptions'] + nxt['exceptions']) - {'no_anchor_intro'}))
+            nxt['needs_review'] = it['needs_review'] or nxt['needs_review']
+            say(f'  {fmt_time(it["start_sec"])}의 짧은 기사({it["end_sec"] - it["start_sec"]:.0f}초)를 다음 기사 앞에 붙였습니다.')
+            items = items[:i + 1] + [nxt] + items[i + 2:]
+            i += 1
+            continue
+        out.append(it)
+        i += 1
+    for n, it in enumerate(out, 1):
+        it['item_no'] = n
+    return out
 
 
 def assemble(spans, decisions, review_below):
@@ -617,13 +744,14 @@ def apply_boundaries(items, moved):
     return out
 
 
-def cut_items(config, video, items, out_b, silences, duration):
+def cut_items(config, video, items, out_b, silences, duration, transcript=()):
     """기사 경계마다: 말과 말 사이 틈(Silero VAD)을 찾고, 그 틈 안에서 화면이 바뀌는 프레임(TransNet V2)에서 자릅니다."""
     import boundary_tools as bt
     speech, method = bt.vad_speech(config, video, out_b, duration)
     if speech is None:
         say('  (Silero VAD 가 설치돼 있지 않아서 소리 크기(dB)로 말 구간을 셉니다. install.bat 을 다시 실행하면 좋아요.)')
         speech, method = bt.speech_from_silences(silences, duration), 'silence_db'
+    items = drop_greetings(items, list(transcript), speech)
     fps = bt.video_fps(video['local_media'], config['tools']['ffprobe'])
     finder = bt.ShotFinder(config, video, fps)
 
@@ -976,7 +1104,15 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
     duration = duration or (max((b for _, b in silences), default=0))
     hashes = frame_hashes(config, video, out_b)
     fillers = detect_fillers(config, hashes, params)
+    speech = vad_or_none(config, video, out_b, duration)
+    transcript, moved = fit_to_speech(transcript, speech)
+    if moved:
+        say(f'  자막 시각 {moved}줄을 실제 말소리에 맞췄습니다 (whisper 는 앞의 음악·무음까지 문장에 붙이는 일이 있음)')
     no_talk = no_talk_spans(silences, transcript, duration, params['no_talk_min_sec'])
+    no_talk, heard = split_heard(no_talk, speech)
+    if heard:
+        say(f'  자막은 없지만 사람 말소리가 있는 곳 {len(heard)}곳 (음악만 나오는 필러로 보지 않음): '
+            + ', '.join(f'{fmt_time(a)}~{fmt_time(b)}' for a, b in heard[:5]))
     anchors = seg_doc.get('anchor_intervals', [])
     cands = gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, co.SIGNOFF)
     spans = make_spans(cands, duration, anchors, fillers, no_talk)
@@ -993,12 +1129,17 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
 
     say(f'[8/{total}] 시간표 글 만들기')
     rows = build_timeline(transcript, frames, anchors, fillers, no_talk, silences)
+    for a, b in heard:
+        rows.append({'t': a, 'end': b, 'kind': 'voice',
+                     'text': f'(사람 말소리가 {b - a:.0f}초 있지만 자막으로 못 받음: 인터뷰·현장음·기자 마무리일 수 있음)'})
+    rows.sort(key=lambda r: r['t'])
     (out / 'timeline.txt').write_text(render_timeline(rows, 0, duration + 1, 0), encoding='utf-8')
     pg.write_json(out / 'timeline.json', {'schema_version': SCHEMA_TIMELINE, 'asset_id': video['video_id'],
                                           'rows': rows, 'spans': spans, 'fillers': fillers})
     say(f'  {len(rows)}줄: {out / "timeline.txt"}')
 
-    return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label, 'silences': silences}
+    return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label, 'silences': silences,
+            'transcript': transcript}
 
 
 def cmd_run(args):
@@ -1015,6 +1156,7 @@ def cmd_run(args):
 
     tl = make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args, params, total)
     spans, rows, fillers, vision_label = tl['spans'], tl['rows'], tl['fillers'], tl['vision']
+    transcript = tl['transcript']   # 말소리에 맞춘 자막
 
     say(f'[9/{total}] LLM 판단 (구간마다 1번, 비슷한 사례와 같이)')
     cases = load_cases(cases_path(config))
@@ -1029,8 +1171,8 @@ def cmd_run(args):
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
     items = assemble(spans, decisions, params['review_below'])
-    items = drop_greetings(items, transcript)
-    items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'])
+    items = merge_short_items(items, transcript, co.SIGNOFF)
+    items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript)
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
                                        'llm': llm_label, 'vision': vision_label, 'items': items})

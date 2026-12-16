@@ -718,9 +718,10 @@ def whisper_segments(WhisperModel, name, media, partial_path, report_every=30.0,
     model, device = load_whisper(WhisperModel, name)
 
     def start(model):
-        opts = {'language': 'ko', 'vad_filter': True}
+        # word_timestamps: 단어마다 시각 -> 방송 인사처럼 한 줄 안의 일부만 정확히 뺄 수 있음
+        opts = {'language': 'ko', 'vad_filter': True, 'word_timestamps': True}
         if resume_at > 0:  # 이어서: 그 시각부터
-            opts = {'language': 'ko', 'vad_filter': False, 'clip_timestamps': [resume_at]}
+            opts = {'language': 'ko', 'vad_filter': False, 'clip_timestamps': [resume_at], 'word_timestamps': True}
         pieces, info = model.transcribe(audio, **opts)
         return pieces, info, next(pieces, None)
 
@@ -740,7 +741,11 @@ def whisper_segments(WhisperModel, name, media, partial_path, report_every=30.0,
     last_say, last_pos = t0, resume_at
     say(f'  음성 인식 시작: 방송 길이 {clock(total)}. 아래 숫자가 계속 늘어나면 정상입니다 (멈춘 게 아님).')
     for p in itertools.chain([first] if first is not None else [], pieces):
-        done.append({'start_sec': round(p.start, 3), 'end_sec': round(p.end, 3), 'text': p.text.strip()})
+        seg = {'start_sec': round(p.start, 3), 'end_sec': round(p.end, 3), 'text': p.text.strip()}
+        words = [[round(w.start, 3), round(w.end, 3), w.word] for w in (getattr(p, 'words', None) or [])]
+        if words:
+            seg['words'] = words
+        done.append(seg)
         t = now()
         if p.end - last_pos >= report_every or t - last_say >= 60:
             spent = t - t0

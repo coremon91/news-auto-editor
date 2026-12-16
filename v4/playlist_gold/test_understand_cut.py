@@ -552,3 +552,72 @@ def test_mp4_is_cut_by_exact_frame_count():
     assert cmd[cmd.index('-frames:v') + 1] == '1002' and '-filter_complex' not in cmd
     card = co.mp4_command('ffmpeg', 'b.mp4', seek, length, 'o.mp4', (1280, 720), None, 'end.mp4', frames=n)
     assert 'trim=end_frame=1002' in card[card.index('-filter_complex') + 1]
+
+
+def test_greeting_in_same_line_as_intro_only_greeting_removed():
+    """12-16 INYeEb2VObg: whisper 한 줄 = 'KBC 8시 뉴스 시작합니다. 광주권 쓰레기 소각장 부지가 광산구'.
+    인사만 빼고 기사 소개는 남겨야 함. 말소리 덩어리: 9.5-10.9 (인사), 11.3-13.4, 14.7-19.1."""
+    tr = [{'start_sec': 9.17, 'end_sec': 16.17, 'text': 'KBC 8시 뉴스 시작합니다. 광주권 쓰레기 소각장 부지가 광산구'},
+          {'start_sec': 16.45, 'end_sec': 21.45, 'text': '삼거동으로 정해진 가운데 주민 수용성이 최대 관건입니다.'}]
+    speech = [(9.5, 10.9), (11.3, 13.4), (14.7, 19.1), (19.6, 22.6)]
+    items = [{'item_no': 1, 'start_sec': 7.774, 'end_sec': 132.9, 'notes': []}]
+    uc.drop_greetings(items, tr, speech)
+    assert items[0]['start_sec'] == 10.9                    # 인사 덩어리 끝 (틈 10.9~11.3 안에서 다시 자름)
+    words = [[9.5, 9.9, ' KBC'], [9.9, 10.2, ' 8시'], [10.2, 10.4, ' 뉴스'], [10.4, 10.85, ' 시작합니다.'],
+             [11.3, 11.8, ' 광주권'], [11.8, 12.3, ' 쓰레기']]
+    items = [{'item_no': 1, 'start_sec': 7.774, 'end_sec': 132.9, 'notes': []}]
+    uc.drop_greetings(items, [dict(tr[0], words=words), tr[1]], None)
+    assert items[0]['start_sec'] == 10.85                   # 단어 시각이 있으면 그걸로
+
+
+def test_pause_inside_a_sentence_is_not_a_candidate():
+    """같은 방송: 앵커가 소개 문장 중간(14.7초)에 숨 고른 곳이 후보가 되어 소개가 두 기사로 쪼개짐."""
+    tr = [{'start_sec': 9.17, 'end_sec': 16.17, 'text': 'KBC 8시 뉴스 시작합니다. 광주권 쓰레기 소각장 부지가 광산구'}]
+    assert uc.mid_sentence(14.72, tr) and not uc.mid_sentence(16.4, tr)
+    cands = uc.gather_candidates({'segments': []}, [(13.4, 14.72)], tr, [], [], 60.0, P, co.SIGNOFF)
+    assert [c['time_sec'] for c in cands] == [0.0]
+
+
+def test_untranscribed_speech_is_not_a_filler():
+    """12-16 INYeEb2VObg 08:51: whisper 가 놓친 11초 (VAD 로는 말소리) 를 '필러'로 보고 7번 기사 끝이 잘림."""
+    quiet, heard = uc.split_heard([(531.3, 542.8), (0.0, 7.8)], [(529.7, 531.9), (532.3, 542.6), (9.5, 10.9)])
+    assert heard == [(531.3, 542.8)] and quiet == [(0.0, 7.8)]
+    assert uc.split_heard([(1.0, 5.0)], None) == ([(1.0, 5.0)], [])
+
+
+def test_short_intro_item_joins_next_item():
+    """같은 방송: '농촌 학교들이 존립 위기를 겪고 있는데요.' (9초) 가 따로 6번 기사가 됨."""
+    def item(no, a, b, title, spans):
+        return {'item_no': no, 'start_sec': a, 'end_sec': b, 'title': title, 'spans': spans, 'notes': [],
+                'exceptions': ['no_anchor_intro'], 'confidence': 0.95, 'needs_review': False}
+    tr = [{'start_sec': 321.5, 'end_sec': 350.0, 'text': '광주FC 잔류. KBC 홍길동입니다.'},
+          {'start_sec': 356.92, 'end_sec': 366.5, 'text': '작은 농촌 학교들이 존립 위기를 겪고 있는데요.'},
+          {'start_sec': 371.48, 'end_sec': 376.98, 'text': '화순 초등학교는 영화 제작으로 도전에 나섰습니다.'}]
+    items = [item(1, 321.5, 356.92, '광주FC', ['a']), item(2, 356.92, 366.7, '농촌 학교', ['b']),
+             item(3, 366.7, 532.1, '화순 영화 교육', ['c', 'd'])]
+    items[0]['end_sec'] = 340.0                                 # 끝인사 있는 짧지 않은 기사는 그대로
+    out = uc.merge_short_items(items, tr, co.SIGNOFF)
+    assert [(i['item_no'], i['start_sec'], i['end_sec'], i['title']) for i in out] == [
+        (1, 321.5, 340.0, '광주FC'), (2, 356.92, 532.1, '화순 영화 교육')]
+    assert out[1]['spans'] == ['b', 'c', 'd'] and out[1]['exceptions'] == []
+
+
+def test_whisper_line_start_fitted_to_speech():
+    """12-16 INYeEb2VObg 05:57: '학령 인구 감소로…' 줄이 356.9초 시작으로 나오지만 356.8~368.0초는
+    말 없는 필러 영상 (앵커 얼굴 367.4초부터). 줄 시작을 실제 말소리 368.0초로."""
+    tr = [{'start_sec': 346.48, 'end_sec': 355.48, 'text': '광주는 잔류를 확정했습니다.'},
+          {'start_sec': 356.92, 'end_sec': 371.48, 'text': '작은 농촌 학교들이 존립 위기를 겪고 있는데요.'}]
+    speech = [(347.2, 351.6), (351.7, 356.8), (368.0, 372.6)]
+    fixed, n = uc.fit_to_speech(tr, speech)
+    assert n == 1 and fixed[0] == tr[0]
+    assert (fixed[1]['start_sec'], fixed[1]['end_sec'], fixed[1]['whisper_start_sec']) == (368.0, 371.48, 356.92)
+    assert uc.fit_to_speech(tr, None) == (tr, 0)
+
+
+def test_short_item_without_speech_is_dropped():
+    it = {'item_no': 1, 'start_sec': 356.92, 'end_sec': 366.7, 'title': '농촌 학교', 'spans': ['b'], 'notes': [],
+          'exceptions': [], 'confidence': 0.95, 'needs_review': False}
+    nxt = dict(it, item_no=2, start_sec=366.7, end_sec=532.1, title='화순', spans=['c'])
+    tr = [{'start_sec': 368.0, 'end_sec': 371.5, 'text': '작은 농촌 학교들이 존립 위기를 겪고 있는데요.'}]
+    out = uc.merge_short_items([it, nxt], tr, co.SIGNOFF)
+    assert [(i['item_no'], i['start_sec'], i['title']) for i in out] == [(1, 366.7, '화순')]
