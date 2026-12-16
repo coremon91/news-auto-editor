@@ -621,3 +621,46 @@ def test_short_item_without_speech_is_dropped():
     tr = [{'start_sec': 368.0, 'end_sec': 371.5, 'text': '작은 농촌 학교들이 존립 위기를 겪고 있는데요.'}]
     out = uc.merge_short_items([it, nxt], tr, co.SIGNOFF)
     assert [(i['item_no'], i['start_sec'], i['title']) for i in out] == [(1, 366.7, '화순')]
+
+
+def _it(no, a, b, title, spans):
+    return {'item_no': no, 'start_sec': a, 'end_sec': b, 'title': title, 'spans': spans, 'notes': [],
+            'exceptions': [], 'confidence': 0.95, 'needs_review': False}
+
+
+U8_TR = [{'start_sec': 9.36, 'end_sec': 20.82, 'text': '호남권 반도체 국가산업단지 규모가 438만 평으로 확정되며'},
+         {'start_sec': 44.88, 'end_sec': 56.78, 'text': '2026 로컬 콘텐츠 페스타 대상 시상식이 열려'},
+         {'start_sec': 56.78, 'end_sec': 63.8, 'text': '시청자 여러분, 안녕하십니까? KBC 8시 뉴스 시작합니다.'},
+         {'start_sec': 64.98, 'end_sec': 72.4, 'text': '호남권 반도체 국가산업단지가 438만 평 규모로 조성됩니다.'},
+         {'start_sec': 82.54, 'end_sec': 83.76, 'text': '신대희 기자가 보도합니다.'},
+         {'start_sec': 85.01, 'end_sec': 91.39, 'text': '호남권 반도체 국가산업단지 조성안이 국무회의를 통과했습니다.'},
+         {'start_sec': 178.07, 'end_sec': 179.12, 'text': 'KBC 신대희입니다.'},
+         {'start_sec': 179.12, 'end_sec': 186.32, 'text': '농어촌 기본소득 시범 사업을 둘러싼 후폭풍이 거셉니다.'}]
+
+
+def test_opening_teaser_and_greeting_removed_and_same_topic_joined():
+    """12-16 U8rA3Uen8HA (8뉴스): 1~3번이 모두 '호남권 반도체 국가산단' — 예고 / 인사+소개 / 리포트."""
+    items = [_it(1, 9.36, 56.78, '호남권 반도체 국가산업단지 438만 평 확정', ['sp_002']),
+             _it(2, 56.78, 85.01, '호남권 반도체 국가산업단지 438만 평 확정', ['sp_003']),
+             _it(3, 85.01, 179.12, '호남권 반도체 국가산단 438만 평 확정', ['sp_004']),
+             _it(4, 179.12, 331.4, '농어촌 기본소득 시범 사업 후폭풍', ['sp_005'])]
+    items = uc.drop_opening(items, U8_TR)
+    assert [i['start_sec'] for i in items] == [56.78, 85.01, 179.12]
+    items = uc.merge_short_items(items, U8_TR, co.SIGNOFF)
+    items = uc.merge_same_topic(items, U8_TR, co.SIGNOFF)
+    assert [(i['item_no'], i['start_sec'], i['end_sec']) for i in items] == [(1, 56.78, 179.12), (2, 179.12, 331.4)]
+    uc.drop_greetings(items, U8_TR, None)
+    assert items[0]['start_sec'] == 64.98                     # 쉼표가 있는 인사도 뺌
+    assert not uc.same_topic('농어촌 기본소득 시범 사업 후폭풍', '전남광주 청렴도 최하위권')
+
+
+def test_cut_uses_gap_where_anchor_appears():
+    """같은 방송 02:59: 끝인사(178.9 끝) 뒤 0.8초 소리(179.3~180.1) 때문에 '틈 가운데' 179.1.
+    앵커 얼굴은 181.18초 -> 그 틈(180.1~182.1)의 화면 전환에서 잘라야 함."""
+    import boundary_tools as bt
+    speech = [(173.4, 177.3), (178.1, 178.9), (179.3, 180.1), (182.1, 186.5)]
+
+    def shot(lo, hi):
+        return (181.181, 0.95) if lo <= 181.181 <= hi else None
+    assert bt.choose_cut(179.12, speech, shot)[:2] == (179.1, '틈 가운데')
+    assert bt.choose_cut(179.12, speech, shot, hints=[181.18])[:2] == (181.181, '앵커 화면이 나온 틈의 화면 전환')

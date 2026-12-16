@@ -254,3 +254,13 @@ class RemoteTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_auto_model_prefers_profile_name():
+    import llm_client as lc
+    llm = lc.RemoteLLM({'profile': 'qwen', 'model': ''})
+    llm.models = lambda: {'data': [{'id': 'NVIDIA-Nemotron-3.5-Super'}, {'id': 'Qwen3.8-27B-Q4_K_M'}]}
+    assert llm.model_name() == 'Qwen3.8-27B-Q4_K_M'
+    only = lc.RemoteLLM({'profile': 'qwen', 'model': ''})
+    only.models = lambda: {'data': [{'id': 'NVIDIA-Nemotron-3.5-Super'}]}
+    assert only.model_name() == 'NVIDIA-Nemotron-3.5-Super'

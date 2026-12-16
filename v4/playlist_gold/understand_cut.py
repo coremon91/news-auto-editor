@@ -586,7 +586,7 @@ def keep_signoffs(spans, decisions, views, signoff_re, max_len=20.0):
     return decisions
 
 
-GREETING = re.compile(r'(여러분\s*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*\s*시작(?:합니다|하겠습니다))')
+GREETING = re.compile(r'(여러분[\s,.]*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*\s*시작(?:합니다|하겠습니다))')
 
 
 def greeting_end(seg, speech):
@@ -649,6 +649,55 @@ def drop_greetings(items, transcript, speech=None, within=6.0):
                 say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다 ({fmt_time(end)}부터): "{seg["text"][:30]}"')
             break
     return items
+
+
+def drop_opening(items, transcript, look=240.0):
+    """방송 첫 인사("시청자 여러분 안녕하십니까 … 뉴스 시작합니다") 앞은 오프닝(로고, 주요 뉴스 예고)이라 클립에서 뺍니다.
+    예: U8rA3Uen8HA 8뉴스는 0:09~0:57 이 오늘의 주요 뉴스 예고, 0:57 에 첫 인사."""
+    first = next((x for x in sorted(transcript, key=lambda x: x['start_sec'])
+                  if x['start_sec'] < look and GREETING.search(x['text'])), None)
+    if first is None:
+        return items
+    g = first['start_sec']
+    out = []
+    for it in items:
+        if it['end_sec'] <= g + 0.5:
+            say(f'  {fmt_time(it["start_sec"])}~{fmt_time(it["end_sec"])} 은 첫 인사 앞(오프닝·예고)이라 뺐습니다: {it.get("title") or ""}')
+            continue
+        if it['start_sec'] < g:
+            it = dict(it, start_sec=round(g, 3), notes=it['notes'] + ['첫 인사 앞 오프닝 뺌'])
+        out.append(it)
+    for n, it in enumerate(out, 1):
+        it['item_no'] = n
+    return out
+
+
+def same_topic(a, b, share=0.5):
+    ta, tb = set(tokens(a or '')), set(tokens(b or ''))
+    return bool(ta and tb) and len(ta & tb) / len(ta | tb) >= share
+
+
+def merge_same_topic(items, transcript, signoff_re):
+    """기자 끝인사 없이 끝난 기사 바로 뒤에 같은 주제(제목이 거의 같음)의 기사가 오면 하나로 합칩니다.
+    예: 앵커 소개 "호남권 반도체 국가산업단지…" + 리포트 "호남권 반도체 국가산단…" 이 두 기사로 나뉨."""
+    out = []
+    for it in items:
+        prev = out[-1] if out else None
+        if prev and abs(prev['end_sec'] - it['start_sec']) < 0.05 and same_topic(prev['title'], it['title']):
+            text = ' '.join(x['text'] for x in transcript if prev['start_sec'] - 0.3 <= x['start_sec'] < prev['end_sec'])
+            if not signoff_re.search(text):
+                say(f'  {fmt_time(it["start_sec"])} 기사는 앞 기사와 같은 주제라 합쳤습니다: {it["title"]}')
+                out[-1] = dict(prev, end_sec=it['end_sec'], spans=prev['spans'] + it['spans'],
+                               title=it['title'] if len(it['spans']) > len(prev['spans']) else prev['title'],
+                               confidence=min(prev['confidence'], it['confidence']),
+                               needs_review=prev['needs_review'] or it['needs_review'],
+                               exceptions=sorted(set(prev['exceptions'] + it['exceptions'])),
+                               notes=prev['notes'] + it['notes'] + ['같은 주제 합침'])
+                continue
+        out.append(it)
+    for n, it in enumerate(out, 1):
+        it['item_no'] = n
+    return out
 
 
 def merge_short_items(items, transcript, signoff_re, min_sec=15.0):
@@ -744,7 +793,7 @@ def apply_boundaries(items, moved):
     return out
 
 
-def cut_items(config, video, items, out_b, silences, duration, transcript=()):
+def cut_items(config, video, items, out_b, silences, duration, transcript=(), anchors=()):
     """기사 경계마다: 말과 말 사이 틈(Silero VAD)을 찾고, 그 틈 안에서 화면이 바뀌는 프레임(TransNet V2)에서 자릅니다."""
     import boundary_tools as bt
     speech, method = bt.vad_speech(config, video, out_b, duration)
@@ -764,7 +813,8 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=()):
 
     moved, how, counts = {}, {}, {}
     for t in boundary_times(items, duration):
-        cut, kind, _ = bt.choose_cut(t, speech, shot_find)
+        hints = [a['start_sec'] for a in anchors if abs(a['start_sec'] - t) <= 3.0]  # 앵커 얼굴이 나타난 곳
+        cut, kind, _ = bt.choose_cut(t, speech, shot_find, hints=hints)
         moved[t], how[t] = cut, kind
         counts[kind] = counts.get(kind, 0) + 1
     say(f'  경계 {len(moved)}곳 ({"Silero VAD" if method == "silero" else "소리 크기"} + '
@@ -1171,8 +1221,11 @@ def cmd_run(args):
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
     items = assemble(spans, decisions, params['review_below'])
+    items = drop_opening(items, transcript)
     items = merge_short_items(items, transcript, co.SIGNOFF)
-    items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript)
+    items = merge_same_topic(items, transcript, co.SIGNOFF)
+    items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript,
+                      anchors=seg_doc.get('anchor_intervals', []))
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
                                        'llm': llm_label, 'vision': vision_label, 'items': items})

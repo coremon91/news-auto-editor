@@ -213,7 +213,10 @@ class RemoteLLM:
                 names = model_ids(self.models())
             except LLMError:
                 names = []
-            self._auto_model = names[0] if names else PLACEHOLDER_MODEL
+            # 서버에 모델이 여러 개면 프로필 이름(qwen / nemotron)이 들어간 것을 고름
+            prof = str(self.s.get('profile') or '').lower()
+            match = [n for n in names if prof and prof in n.lower()]
+            self._auto_model = (match or names or [PLACEHOLDER_MODEL])[0]
         return self._auto_model
 
     @property

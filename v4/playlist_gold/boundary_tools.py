@@ -241,8 +241,10 @@ def search_window(t, a, b):
     return lo, hi
 
 
-def choose_cut(t, speech, shot_find, max_dist=3.0):
-    """경계 후보 t 하나 -> (자를 시각, 어떻게, 틈). shot_find(lo, hi) -> (시각, 점수) 또는 None."""
+def choose_cut(t, speech, shot_find, max_dist=3.0, hints=()):
+    """경계 후보 t 하나 -> (자를 시각, 어떻게, 틈). shot_find(lo, hi) -> (시각, 점수) 또는 None.
+    hints: 앵커 얼굴이 나타난 시각들. t 의 틈에 화면 전환이 없으면 그 시각이 들어 있는 틈에서도 찾아 봄
+    (예: 기자 끝인사 뒤 짧은 소리 때문에 t 의 틈이 0.4초뿐이고, 앵커 화면은 그다음 틈에서 나옴)."""
     gap = find_gap(t, speech, max_dist=max_dist) if speech is not None else None
     if gap:
         a, b = gap
@@ -250,6 +252,13 @@ def choose_cut(t, speech, shot_find, max_dist=3.0):
         found = shot_find(lo, hi)
         if found:
             return found[0], '틈 안 화면 전환', gap
+        for h in hints:
+            g2 = find_gap(h, speech, max_dist=0.0)
+            if g2 and g2 != gap:
+                lo2, hi2 = search_window(h, *g2)
+                found = shot_find(lo2, hi2)
+                if found:
+                    return found[0], '앵커 화면이 나온 틈의 화면 전환', g2
         if b - a > LONG_GAP_SEC:  # 긴 틈 가운데는 엉뚱한 곳 (예: 오프닝 음악 중간) -> 후보를 틈 안으로만
             return round(min(max(t, a), max(a, b - 0.1)), 3), '긴 틈 안 후보 자리', gap
         return round((a + b) / 2, 3), '틈 가운데', gap
