@@ -651,20 +651,31 @@ def drop_greetings(items, transcript, speech=None, within=6.0):
     return items
 
 
-def drop_opening(items, transcript, look=240.0):
+def drop_opening(items, transcript, anchors=(), look=240.0):
     """방송 첫 인사("시청자 여러분 안녕하십니까 … 뉴스 시작합니다") 앞은 오프닝(로고, 주요 뉴스 예고)이라 클립에서 뺍니다.
-    예: U8rA3Uen8HA 8뉴스는 0:09~0:57 이 오늘의 주요 뉴스 예고, 0:57 에 첫 인사."""
+    예: U8rA3Uen8HA 8뉴스는 0:09~0:57 이 오늘의 주요 뉴스 예고, 0:57 에 첫 인사.
+    인사가 자막에 없으면 (CQzGtbpYDSw: 예고 0:01~1:02 뒤 인사 없이 바로 첫 기사) 앵커 얼굴이 처음 나온 곳을 씁니다.
+    예고에는 앵커 화면이 나오지 않고, 첫 기사는 앵커 소개로 시작합니다."""
     first = next((x for x in sorted(transcript, key=lambda x: x['start_sec'])
                   if x['start_sec'] < look and GREETING.search(x['text'])), None)
-    if first is None:
-        return items
-    g = first['start_sec']
+    slack = 0.0
+    if first is not None:
+        g = first['start_sec']
+    else:
+        slack = 3.0              # 얼굴 찾기는 1초쯤 늦을 수 있음 -> 바로 앞에서 시작하는 기사는 그대로
+        starts = sorted(a['start_sec'] for a in anchors if a['start_sec'] < look)
+        if not starts:
+            return items
+        g = starts[0]
+        talk_before = sum(x['end_sec'] - x['start_sec'] for x in transcript if x['end_sec'] <= g + 0.5)
+        if talk_before < 10.0:   # 앵커 앞에 말이 거의 없으면 예고가 아님 (음악·로고뿐) -> 원래대로
+            return items
     out = []
     for it in items:
         if it['end_sec'] <= g + 0.5:
             say(f'  {fmt_time(it["start_sec"])}~{fmt_time(it["end_sec"])} 은 첫 인사 앞(오프닝·예고)이라 뺐습니다: {it.get("title") or ""}')
             continue
-        if it['start_sec'] < g:
+        if it['start_sec'] < g - slack:
             it = dict(it, start_sec=round(g, 3), notes=it['notes'] + ['첫 인사 앞 오프닝 뺌'])
         out.append(it)
     for n, it in enumerate(out, 1):
@@ -1221,7 +1232,7 @@ def cmd_run(args):
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
     items = assemble(spans, decisions, params['review_below'])
-    items = drop_opening(items, transcript)
+    items = drop_opening(items, transcript, seg_doc.get('anchor_intervals', []))
     items = merge_short_items(items, transcript, co.SIGNOFF)
     items = merge_same_topic(items, transcript, co.SIGNOFF)
     items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript,

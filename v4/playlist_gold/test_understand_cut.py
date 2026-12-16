@@ -664,3 +664,19 @@ def test_cut_uses_gap_where_anchor_appears():
         return (181.181, 0.95) if lo <= 181.181 <= hi else None
     assert bt.choose_cut(179.12, speech, shot)[:2] == (179.1, '틈 가운데')
     assert bt.choose_cut(179.12, speech, shot, hints=[181.18])[:2] == (181.181, '앵커 화면이 나온 틈의 화면 전환')
+
+
+def test_opening_teaser_dropped_without_greeting_by_first_anchor():
+    """12-16 CQzGtbpYDSw: 0:01~1:02 주요 뉴스 예고 뒤 인사 없이 바로 첫 기사 (앵커 얼굴 64.1초부터)."""
+    tr = [{'start_sec': 1.58, 'end_sec': 20.39, 'text': '반도체 산단 입주 협약 등이 예정됐지만 엇박자가 우려됩니다.'},
+          {'start_sec': 22.05, 'end_sec': 29.69, 'text': '청년 취업자가 1년 새 1만 명 넘게 줄었습니다.'},
+          {'start_sec': 56.73, 'end_sec': 61.55, 'text': '축산 농가에도 비상이 걸렸습니다.'},
+          {'start_sec': 69.06, 'end_sec': 79.96, 'text': '반도체 클러스터 투자 협약식이 예정되는 등 사업이 본격화되고 있습니다.'}]
+    anchors = [{'start_sec': 64.1, 'end_sec': 93.1}]
+    items = [_it(1, 9.7, 63.263, '지역 경제 및 농업 현안 소식', ['sp_002']),
+             _it(2, 63.263, 187.7, '광주 반도체 클러스터 투자 협약식', ['sp_003'])]
+    out = uc.drop_opening(items, tr, anchors)
+    assert [(i['item_no'], i['start_sec'], i['title']) for i in out] == [(1, 63.263, '광주 반도체 클러스터 투자 협약식')]
+    music_only = [_it(1, 28.0, 120.0, '첫 기사', ['a'])]          # 앵커 앞이 음악뿐이면 그대로
+    assert uc.drop_opening(music_only, [{'start_sec': 29.0, 'end_sec': 33.0, 'text': '첫 기사 소개'}],
+                           [{'start_sec': 28.5, 'end_sec': 60.0}])[0]['start_sec'] == 28.0
