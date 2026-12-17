@@ -455,6 +455,76 @@ def test_signoff_only_span_stays_with_previous_item():
     assert [(i['start_sec'], i['end_sec']) for i in items] == [(0.0, 103.0), (103.0, 150.0)]
 
 
+# 12-17 ONAIR1080PGM_20261216_2000: 온에어 1시간 = 서울(SBS) → 광주(KBC) → 스포츠, 광고, 날씨
+ONAIR_TR = [
+    {'start_sec': 1300.0, 'end_sec': 1430.0, 'text': '자영업자 대출 이자 부담이 커졌습니다. SBS 민경호입니다.'},
+    {'start_sec': 1440.4, 'end_sec': 1444.6, 'text': '시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다.'},
+    {'start_sec': 1445.2, 'end_sec': 1463.9, 'text': '산불 진화 헬기에 허가 없이 탑승한 사실이 드러났습니다. 박승현 기자의 단독 보도입니다.'},
+    {'start_sec': 1465.5, 'end_sec': 1543.0, 'text': '산불 진화 헬기 무단 탑승 리포트 본문. KBC 박승현입니다.'},
+    {'start_sec': 1545.2, 'end_sec': 1673.0, 'text': '행안부 장관 임명 강행 이후 여론 역풍. KBC 이형길입니다.'},
+    {'start_sec': 2267.0, 'end_sec': 2309.9, 'text': '지난달 전남광주의 취업자 수가 1만 1천 명 늘었습니다.'},
+    {'start_sec': 2327.6, 'end_sec': 2492.0, 'text': '스포츠 뉴스입니다. 이현중 선수 G리그 활약. SBS 홍석준입니다.'},
+    {'start_sec': 2847.8, 'end_sec': 2938.0, 'text': '전국에 겨울비, 내일 아침 기온 뚝 떨어지겠습니다. 날씨였습니다.'},
+]
+
+
+def _onair_items():
+    return [_it(1, 1150.71, 1438.47, '서울 버스 8중 추돌', ['sp_013', 'sp_014']),
+            _it(2, 1438.47, 1544.88, '전남광주 산불진화 헬기 무단 탑승 적발', ['sp_015', 'sp_016']),
+            _it(3, 1544.88, 2266.73, '행안부 장관 임명 강행 후 여론 역풍', ['sp_017']),
+            _it(4, 2266.73, 2310.54, '전남광주 취업자 수 증가', ['sp_032']),
+            _it(5, 2327.35, 2664.90, '이현중 NBA 도전', ['sp_034']),
+            _it(6, 2847.60, 2939.70, '전국에 겨울비', ['sp_047'])]
+
+
+def test_onair_greeting_span_keeps_first_local_intro():
+    """23:58 구간 = KBC 인사 + 첫 기사 앵커 소개. LLM 이 통째로 '빼기' -> 첫 기사가 소개 없이 24:24 에서 시작했음."""
+    spans = [{'span_id': 'sp_014', 'start_sec': 1248.69, 'end_sec': 1438.47},
+             {'span_id': 'sp_015', 'start_sec': 1438.47, 'end_sec': 1465.11},
+             {'span_id': 'sp_016', 'start_sec': 1465.11, 'end_sec': 1544.88}]
+    decisions = [{'decision': 'new_item', 'confidence': 0.95, 'title': '은행 대출'},
+                 {'decision': 'skip', 'confidence': 0.95},
+                 {'decision': 'new_item', 'confidence': 0.95, 'title': '전남광주 산불진화 헬기 무단 탑승 적발'}]
+    views = [('', '본문'),
+             ('', '[   +0.0초] 화면: 앵커 화면\n[   +1.9초] 말: "시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다."\n'
+                  '[   +6.7초] 말: "산불 진화 헬기에 허가 없이 탑승한 사실이 드러났습니다. 박승현 기자의 단독 보도입니다."'),
+             ('', '[+0.4초] 말: "리포트"')]
+    uc.greeting_span_keeps_intro(spans, decisions, views)
+    items = uc.assemble(spans, decisions, 0.6)
+    assert [(i['start_sec'], i['end_sec'], i['title']) for i in items] == [
+        (1248.69, 1438.47, '은행 대출'), (1438.47, 1544.88, '전남광주 산불진화 헬기 무단 탑승 적발')]
+    only_greeting = [{'decision': 'skip', 'confidence': 0.95}, {'decision': 'new_item', 'confidence': 0.9, 'title': 'A'}]
+    uc.greeting_span_keeps_intro(spans[1:], only_greeting, [('', '[+1.0초] 말: "시청자 여러분 안녕하십니까."'), ('', '')])
+    assert only_greeting[0]['decision'] == 'skip'          # 인사만 있으면 그대로 빼기
+
+
+def test_onair_keeps_only_local_news_section():
+    items, info = uc.pick_section(_onair_items(), ONAIR_TR, co.SIGNOFF, 'auto')
+    assert [i['title'] for i in items] == ['전남광주 산불진화 헬기 무단 탑승 적발', '행안부 장관 임명 강행 후 여론 역풍',
+                                         '전남광주 취업자 수 증가']
+    assert items[0]['start_sec'] == 1440.4 and items[-1]['end_sec'] == 2310.54
+    assert info['start_how'] == '중간 인사' and info['end_how'].startswith('말 없는 음악 17초')
+    uc.drop_greetings(items, ONAIR_TR, None)
+    assert items[0]['start_sec'] == 1445.2                 # 인사는 빼고 첫 기사 소개부터
+    assert uc.pick_section(_onair_items(), ONAIR_TR, co.SIGNOFF, 'all')[1] is None
+
+
+def test_onair_start_by_signoff_switch_when_greeting_missed():
+    tr = [x for x in ONAIR_TR if '안녕하십니까' not in x['text']]
+    items, info = uc.pick_section(_onair_items(), tr, co.SIGNOFF, 'auto')
+    assert info['start_how'] == 'SBS→KBC 기자 끝인사' and items[0]['start_sec'] == 1438.47 and len(items) == 3
+
+
+def test_kbc_only_broadcast_is_left_alone():
+    """유튜브 8뉴스(광주 KBC만)는 auto 로 그대로. 중간에 '여러분 안녕하십니까'가 있어도 앞에 KBC 끝인사가 있으면 아님."""
+    tr = [{'start_sec': 60.0, 'end_sec': 70.0, 'text': '시청자 여러분 안녕하십니까 KBC 8시 뉴스입니다.'},
+          {'start_sec': 100.0, 'end_sec': 200.0, 'text': '리포트. KBC 홍길동입니다.'},
+          {'start_sec': 900.0, 'end_sec': 905.0, 'text': '시청자 여러분 안녕하세요, 날씨입니다.'}]
+    items = [_it(1, 60.0, 200.0, 'A', ['a']), _it(2, 200.0, 890.0, 'B', ['b']), _it(3, 900.0, 990.0, '날씨', ['c'])]
+    out, info = uc.pick_section([dict(i) for i in items], tr, co.SIGNOFF, 'auto')
+    assert info is None and len(out) == 3
+
+
 def test_transnet_falls_back_to_cpu_when_gpu_op_missing(monkeypatch):
     """12-16 LLM 컴퓨터: 'aten::slow_conv3d_forward' 가 CUDA에서 안 돌아 경계 17곳 모두 '틈 가운데'."""
     import types
@@ -733,72 +803,3 @@ def test_last_shot_change_in_gap_wins():
     assert bt.last_peak(s, 0.3) == 9
     assert bt.last_peak(np.array([0.1, 0.2]), 0.3) is None
 
-
-# 12-17 ONAIR1080PGM_20261216_2000: 온에어 1시간 = 서울(SBS) → 광주(KBC) → 스포츠, 광고, 날씨
-ONAIR_TR = [
-    {'start_sec': 1300.0, 'end_sec': 1430.0, 'text': '자영업자 대출 이자 부담이 커졌습니다. SBS 민경호입니다.'},
-    {'start_sec': 1440.4, 'end_sec': 1444.6, 'text': '시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다.'},
-    {'start_sec': 1445.2, 'end_sec': 1463.9, 'text': '산불 진화 헬기에 허가 없이 탑승한 사실이 드러났습니다. 박승현 기자의 단독 보도입니다.'},
-    {'start_sec': 1465.5, 'end_sec': 1543.0, 'text': '산불 진화 헬기 무단 탑승 리포트 본문. KBC 박승현입니다.'},
-    {'start_sec': 1545.2, 'end_sec': 1673.0, 'text': '행안부 장관 임명 강행 이후 여론 역풍. KBC 이형길입니다.'},
-    {'start_sec': 2267.0, 'end_sec': 2309.9, 'text': '지난달 전남광주의 취업자 수가 1만 1천 명 늘었습니다.'},
-    {'start_sec': 2327.6, 'end_sec': 2492.0, 'text': '스포츠 뉴스입니다. 이현중 선수 G리그 활약. SBS 홍석준입니다.'},
-    {'start_sec': 2847.8, 'end_sec': 2938.0, 'text': '전국에 겨울비, 내일 아침 기온 뚝 떨어지겠습니다. 날씨였습니다.'},
-]
-
-
-def _onair_items():
-    return [_it(1, 1150.71, 1438.47, '서울 버스 8중 추돌', ['sp_013', 'sp_014']),
-            _it(2, 1438.47, 1544.88, '전남광주 산불진화 헬기 무단 탑승 적발', ['sp_015', 'sp_016']),
-            _it(3, 1544.88, 2266.73, '행안부 장관 임명 강행 후 여론 역풍', ['sp_017']),
-            _it(4, 2266.73, 2310.54, '전남광주 취업자 수 증가', ['sp_032']),
-            _it(5, 2327.35, 2664.90, '이현중 NBA 도전', ['sp_034']),
-            _it(6, 2847.60, 2939.70, '전국에 겨울비', ['sp_047'])]
-
-
-def test_onair_greeting_span_keeps_first_local_intro():
-    """23:58 구간 = KBC 인사 + 첫 기사 앵커 소개. LLM 이 통째로 '빼기' -> 첫 기사가 소개 없이 24:24 에서 시작했음."""
-    spans = [{'span_id': 'sp_014', 'start_sec': 1248.69, 'end_sec': 1438.47},
-             {'span_id': 'sp_015', 'start_sec': 1438.47, 'end_sec': 1465.11},
-             {'span_id': 'sp_016', 'start_sec': 1465.11, 'end_sec': 1544.88}]
-    decisions = [{'decision': 'new_item', 'confidence': 0.95, 'title': '은행 대출'},
-                 {'decision': 'skip', 'confidence': 0.95},
-                 {'decision': 'new_item', 'confidence': 0.95, 'title': '전남광주 산불진화 헬기 무단 탑승 적발'}]
-    views = [('', '본문'),
-             ('', '[   +0.0초] 화면: 앵커 화면\n[   +1.9초] 말: "시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다."\n'
-                  '[   +6.7초] 말: "산불 진화 헬기에 허가 없이 탑승한 사실이 드러났습니다. 박승현 기자의 단독 보도입니다."'),
-             ('', '[+0.4초] 말: "리포트"')]
-    uc.greeting_span_keeps_intro(spans, decisions, views)
-    items = uc.assemble(spans, decisions, 0.6)
-    assert [(i['start_sec'], i['end_sec'], i['title']) for i in items] == [
-        (1248.69, 1438.47, '은행 대출'), (1438.47, 1544.88, '전남광주 산불진화 헬기 무단 탑승 적발')]
-    only_greeting = [{'decision': 'skip', 'confidence': 0.95}, {'decision': 'new_item', 'confidence': 0.9, 'title': 'A'}]
-    uc.greeting_span_keeps_intro(spans[1:], only_greeting, [('', '[+1.0초] 말: "시청자 여러분 안녕하십니까."'), ('', '')])
-    assert only_greeting[0]['decision'] == 'skip'          # 인사만 있으면 그대로 빼기
-
-
-def test_onair_keeps_only_local_news_section():
-    items, info = uc.pick_section(_onair_items(), ONAIR_TR, co.SIGNOFF, 'auto')
-    assert [i['title'] for i in items] == ['전남광주 산불진화 헬기 무단 탑승 적발', '행안부 장관 임명 강행 후 여론 역풍',
-                                         '전남광주 취업자 수 증가']
-    assert items[0]['start_sec'] == 1440.4 and items[-1]['end_sec'] == 2310.54
-    assert info['start_how'] == '중간 인사' and info['end_how'].startswith('말 없는 음악 17초')
-    uc.drop_greetings(items, ONAIR_TR, None)
-    assert items[0]['start_sec'] == 1445.2                 # 인사는 빼고 첫 기사 소개부터
-    assert uc.pick_section(_onair_items(), ONAIR_TR, co.SIGNOFF, 'all')[1] is None
-
-
-def test_onair_start_by_signoff_switch_when_greeting_missed():
-    tr = [x for x in ONAIR_TR if '안녕하십니까' not in x['text']]
-    items, info = uc.pick_section(_onair_items(), tr, co.SIGNOFF, 'auto')
-    assert info['start_how'] == 'SBS→KBC 기자 끝인사' and items[0]['start_sec'] == 1438.47 and len(items) == 3
-
-
-def test_kbc_only_broadcast_is_left_alone():
-    """유튜브 8뉴스(광주 KBC만)는 auto 로 그대로. 중간에 '여러분 안녕하십니까'가 있어도 앞에 KBC 끝인사가 있으면 아님."""
-    tr = [{'start_sec': 60.0, 'end_sec': 70.0, 'text': '시청자 여러분 안녕하십니까 KBC 8시 뉴스입니다.'},
-          {'start_sec': 100.0, 'end_sec': 200.0, 'text': '리포트. KBC 홍길동입니다.'},
-          {'start_sec': 900.0, 'end_sec': 905.0, 'text': '시청자 여러분 안녕하세요, 날씨입니다.'}]
-    items = [_it(1, 60.0, 200.0, 'A', ['a']), _it(2, 200.0, 890.0, 'B', ['b']), _it(3, 900.0, 990.0, '날씨', ['c'])]
-    out, info = uc.pick_section([dict(i) for i in items], tr, co.SIGNOFF, 'auto')
-    assert info is None and len(out) == 3
