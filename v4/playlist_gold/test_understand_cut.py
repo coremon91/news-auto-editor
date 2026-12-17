@@ -802,4 +802,3 @@ def test_last_shot_change_in_gap_wins():
     s[5], s[6], s[9] = 0.98, 0.4, 0.7        # 가장 센 전환(5), 그 이웃(6), 마지막 전환(9)
     assert bt.last_peak(s, 0.3) == 9
     assert bt.last_peak(np.array([0.1, 0.2]), 0.3) is None
-
