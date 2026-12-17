@@ -842,6 +842,123 @@ def merge_short_items(items, transcript, signoff_re, min_sec=15.0):
     return out
 
 
+# ================================================================ 3-3. 온에어 전체 파일: 광주뉴스(2부)만 고르기
+# KBC 8뉴스 온에어 1시간 파일 = ① 서울(SBS) 뉴스 → ② 광주(KBC) 뉴스 → ③ 스포츠 (+ 광고·날씨).
+# 12-17 주인: 필요한 건 ②만. 시작 = 중간에 KBC 타이틀이 들어가고 "시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다",
+# 끝 = 말 없이 노래만 나오는 '영상뉴스' 바로 앞 (ONAIR1080PGM_20261216_2000: 23:58 인사, 38:30 영상뉴스 17초).
+LOCAL_GREETING = re.compile(r'여러분[\s,.]*안녕하(?:십니까|세요)')
+OTHER_SIGNOFF = re.compile(r'(?:SBS|sbs|에스비에스)\s*(?:뉴스\s*)?([가-힣]{2,4})\s*(?:기자\s*)?입니다')
+
+
+def greeting_span_keeps_intro(spans, decisions, views, min_chars=15):
+    """'빼기'로 고른 구간이 방송 인사로 시작하지만 그 뒤에 첫 기사 소개가 이어지면 첫 기사로 살립니다.
+    예: 온에어 23:58 "시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다. (첫 기사 소개) … 박승현 기자의 단독 보도입니다"
+    가 통째로 빠져서 첫 기사가 앵커 소개 없이 시작됨. 인사 자체는 뒤에서 drop_greetings 가 뺍니다."""
+    for i, (span, dec) in enumerate(zip(spans, decisions)):
+        if dec.get('decision') not in ('skip', 'filler') or dec.get('by') == 'human' or i + 1 >= len(spans):
+            continue
+        nxt = decisions[i + 1]
+        if nxt.get('decision') not in ('new_item', 'same_item'):
+            continue
+        said = re.findall(r'"([^"\n]*)"', views[i][1] or '')       # 시간표의 말 줄만 (말: "…")
+        text = ' '.join(said)
+        m = LOCAL_GREETING.search(said[0]) if said else None
+        if m is None or m.start() > 15:
+            continue
+        g = None
+        for g in GREETING.finditer(text):
+            pass
+        rest = re.sub(r'[^가-힣A-Za-z0-9]', '', text[g.end():])
+        if len(rest) < min_chars:
+            continue
+        dec.update(decision='new_item', title=nxt.get('title') or dec.get('title', ''),
+                   note='방송 인사 뒤 첫 기사 소개 → 첫 기사로 살림 (인사는 뒤에서 뺌)')
+        if nxt.get('decision') == 'new_item' and nxt.get('by') != 'human':
+            nxt['decision'] = 'same_item'
+        say(f'  {span["span_id"]} {fmt_time(span["start_sec"])}: 방송 인사 뒤에 첫 기사 소개가 있어서 기사로 살렸습니다')
+    return decisions
+
+
+def item_text(it, transcript):
+    return ' '.join(x['text'] for x in transcript if it['start_sec'] - 0.3 <= x['start_sec'] < it['end_sec'])
+
+
+def find_local_start(items, transcript, signoff_re, min_start=180.0):
+    """광주뉴스 시작 시각과 찾은 방법. 못 찾으면 (None, '').
+    1) 방송 중간의 "여러분 안녕하십니까" (앞에 KBC 기자 끝인사가 없어야 함 = 앞부분은 서울 뉴스)
+    2) 없으면: SBS 기자 끝인사만 나오다가 처음 KBC 기자 끝인사가 나온 기사의 시작."""
+    segs = sorted(transcript, key=lambda x: x['start_sec'])
+    for seg in segs:
+        if seg['start_sec'] < min_start or 'SBS' in seg['text'].upper():
+            continue
+        m = LOCAL_GREETING.search(seg['text'])
+        if m and m.start() <= 15:
+            before = ' '.join(x['text'] for x in segs if x['end_sec'] <= seg['start_sec'] + 0.5)
+            if not signoff_re.search(before):
+                return seg['start_sec'], '중간 인사'
+            break
+    seen_other = False
+    for it in items:
+        text = item_text(it, segs)
+        if signoff_re.search(text):
+            if seen_other:
+                return it['start_sec'], 'SBS→KBC 기자 끝인사'
+            return None, ''
+        if OTHER_SIGNOFF.search(text):
+            seen_other = True
+    return None, ''
+
+
+def find_local_end(items, transcript, music_sec=12.0, talk_sec=1.5):
+    """광주뉴스 끝 = 광주 기사 다음에 오는, 말 없이 음악만 music_sec(12초) 넘게 나오는 틈(영상뉴스) 바로 앞.
+    없으면 SBS 기자 끝인사가 다시 나오는 기사(스포츠) 앞. 그것도 없으면 None."""
+    segs = sorted(transcript, key=lambda x: x['start_sec'])
+    for a, b in zip(items, items[1:]):
+        gap = b['start_sec'] - a['end_sec']
+        if gap < music_sec:
+            continue
+        talk = sum(max(0.0, min(x['end_sec'], b['start_sec']) - max(x['start_sec'], a['end_sec'])) for x in segs)
+        if talk < talk_sec:
+            return a['end_sec'], f'말 없는 음악 {gap:.0f}초 (영상뉴스)'
+    for it in items[1:]:
+        if OTHER_SIGNOFF.search(item_text(it, segs)):
+            return it['start_sec'], 'SBS 기자 끝인사 (스포츠)'
+    return None, ''
+
+
+def pick_section(items, transcript, signoff_re, mode='auto', music_sec=12.0):
+    """mode: all = 전부, local = 광주뉴스만 (못 찾으면 전부 + 경고), auto = 온에어 전체 파일로 보이면 광주뉴스만.
+    돌려줌: (기사 목록, 정보 dict 또는 None)."""
+    if mode == 'all' or not items:
+        return items, None
+    start, how_s = find_local_start(items, transcript, signoff_re)
+    if start is None:
+        if mode == 'local':
+            say('  주의: 광주뉴스 시작(중간 인사·KBC 타이틀)을 찾지 못해서 전부 남깁니다.')
+        return items, None
+    kept = []
+    for it in items:
+        if it['end_sec'] <= start + 0.5:
+            continue
+        if it['start_sec'] < start:
+            it = dict(it, start_sec=round(start, 3), notes=it['notes'] + ['광주뉴스 시작 앞 뺌'])
+        kept.append(it)
+    end, how_e = find_local_end(kept, transcript, music_sec)
+    if end is None:
+        say('  주의: 광주뉴스 끝(영상뉴스)을 찾지 못해서 시작부터 끝까지 남깁니다. 마지막 기사를 확인해 주세요.')
+        if kept:
+            kept[-1] = dict(kept[-1], needs_review=True, notes=kept[-1]['notes'] + ['광주뉴스 끝을 못 찾음 (확인)'])
+    else:
+        kept = [it for it in kept if it['start_sec'] < end - 0.5]
+    for n, it in enumerate(kept, 1):
+        it['item_no'] = n
+    info = {'start': start, 'start_how': how_s, 'end': end, 'end_how': how_e or '못 찾음',
+            'dropped': len(items) - len(kept)}
+    say(f'  광주뉴스만: {fmt_time(start)} ({how_s}) ~ {fmt_time(end) if end is not None else "끝"} '
+        f'({how_e or "끝을 못 찾음"}). 기사 {len(kept)}개 남기고 {info["dropped"]}개 뺌 (서울 뉴스·스포츠·날씨·광고)')
+    return kept, info
+
+
 def assemble(spans, decisions, review_below):
     """구간 판단 -> 기사 목록. 필러 뒤에 같은 기사가 이어지면 필러도 그 기사 안에 둡니다."""
     items, cur, pending = [], None, []
@@ -1187,6 +1304,11 @@ def render_report(video, items, spans, decisions, summaries, info, params):
         f'- 사례집: 전체 {info["cases"]}개 중 예시로 쓸 수 있던 것(다른 방송) {info["usable_cases"]}개 / 사람이 고친 곳 {info["humans"]}개 / 찾은 필러: {info["fillers"]}개',
         '- 기사 경계: 말과 말 사이 틈 안에서 자름 (앞 기사 끝 = 다음 기사 시작, 겹치지 않음). 아래 "기사 경계" 표 참고', '',
     ]
+    sec = info.get('section')
+    if sec:
+        end = fmt_time(sec['end']) if sec['end'] is not None else '방송 끝'
+        lines.insert(-1, f'- 광주뉴스만 남김: {fmt_time(sec["start"])} ({sec["start_how"]}) ~ {end} ({sec["end_how"]}). '
+                         f'서울 뉴스·스포츠·날씨·광고 기사 {sec["dropped"]}개 뺌')
     if summaries:
         import cut_one_broadcast as co
         lines += ['## 유튜브 클립과 비교 (학습용)', '', '- 차이 = 우리 컷 − 클립 (초)', '']
@@ -1328,6 +1450,7 @@ def cmd_run(args):
         say('  주의: 예시로 쓸 사례가 없어서 LLM이 기본 설명만 보고 판단합니다. 1단계와 거의 같게 나올 수 있어요.')
         say('        먼저 "② 사례 모으기"로 클립이 있는 다른 방송 몇 편에서 사례를 모아 주세요.')
     decisions, views, llm_label = decide_spans(spans, rows, cases, fixes, video['video_id'], out, args, params)
+    decisions = greeting_span_keeps_intro(spans, decisions, views)
 
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
@@ -1335,6 +1458,7 @@ def cmd_run(args):
     items = drop_opening(items, transcript, seg_doc.get('anchor_intervals', []))
     items = merge_short_items(items, transcript, co.SIGNOFF)
     items = merge_same_topic(items, transcript, co.SIGNOFF)
+    items, section = pick_section(items, transcript, co.SIGNOFF, getattr(args, 'section', 'auto'))
     items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript,
                       anchors=seg_doc.get('anchor_intervals', []))
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
@@ -1367,7 +1491,7 @@ def cmd_run(args):
     changes = changes_from_stage1(seg_doc.get('segments', []), items)
     info = {'stt': tr['source'], 'vision': vision_label, 'llm': llm_label, 'cases': len(cases),
             'usable_cases': usable, 'fillers': len(fillers), 'changes': changes,
-            'humans': len(fixes)}
+            'humans': len(fixes), 'section': section}
     (out / 'report.md').write_text(render_report(video, items, spans, decisions, summaries, info, params), encoding='utf-8')
     if args.mp4:
         say('[+] 기사별 MP4 만들기')
@@ -1490,6 +1614,8 @@ def main(argv=None):
     run.add_argument('--mp4', action='store_true', help='기사별 MP4도 만들기')
     run.add_argument('--no-compare', action='store_true', help='유튜브 클립과 비교하지 않기')
     run.add_argument('--no-learn', action='store_true', help='이 방송에서 사례를 모으지 않기')
+    run.add_argument('--section', choices=['auto', 'local', 'all'], default='auto',
+                     help='auto: 온에어 전체 파일(서울+광주+스포츠)이면 광주뉴스만 / local: 광주뉴스만 / all: 전부')
     le = sub.add_parser('learn', help='클립이 있는 방송 여러 편에서 사례 모으기 (LLM 판단 없이)')
     le.add_argument('--config', default=argparse.SUPPRESS)
     le.add_argument('--program', default='8news')
