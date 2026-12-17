@@ -919,6 +919,14 @@ def boundary_times(items, duration):
                    if 0 < t < duration - 0.01})
 
 
+def boundary_hints(t, anchors, greeted=()):
+    """경계 t 근처(3초)에서 앵커 얼굴이 나타난 시각들. 방송 시작 인사를 뺀 자리(greeted)면 t 뒤쪽만."""
+    hints = [a['start_sec'] for a in anchors if abs(a['start_sec'] - t) <= 3.0]
+    if round(t, 3) in greeted:
+        hints = [h for h in hints if h > t]
+    return hints
+
+
 def apply_boundaries(items, moved):
     """moved: {옛 시각: 새 시각}. 시작·끝을 옮기고, 앞 기사 끝이 다음 기사 시작을 넘지 않게 합니다."""
     out = []
@@ -950,9 +958,12 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=(), an
             say(f'  {fmt_time(lo)} 화면 읽기 실패: {str(e)[:120]}')
             return None
 
+    # 방송 시작 인사를 뺀 자리: 앵커 얼굴은 인사 때부터 나오므로 그보다 앞쪽 얼굴로 끌려가면 인사가 다시 들어감
+    # (4VlLwbtQlpE: 인사 끝 33.0 -> 앵커 얼굴 29.2 틈으로 옮겨져 "여러분 안녕하십니까"가 클립에 들어감)
+    greeted = {round(it['start_sec'], 3) for it in items if '방송 시작 인사 뺌' in it.get('notes', [])}
     moved, how, counts = {}, {}, {}
     for t in boundary_times(items, duration):
-        hints = [a['start_sec'] for a in anchors if abs(a['start_sec'] - t) <= 3.0]  # 앵커 얼굴이 나타난 곳
+        hints = boundary_hints(t, anchors, greeted)
         cut, kind, _ = bt.choose_cut(t, speech, shot_find, hints=hints)
         moved[t], how[t] = cut, kind
         counts[kind] = counts.get(kind, 0) + 1

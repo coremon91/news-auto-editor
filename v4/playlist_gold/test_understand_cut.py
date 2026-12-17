@@ -780,3 +780,10 @@ def test_weather_kept_as_clip():
     assert [d['decision'] for d in out] == ['new_item', 'new_item', 'same_item', 'skip']
     assert out[1]['title'] == '날씨'
     assert 'new_item 입니다' in uc.PROMPT and '날씨' in uc.PROMPT
+
+
+def test_greeting_cut_not_pulled_back_to_anchor():
+    """12-17 4VlLwbtQlpE: 인사 뺀 첫 기사 시작 33.0, 앵커 얼굴은 인사 때부터(30초쯤, 화면 전환 29.263) -> 29.263 으로 옮겨져 인사가 다시 들어감."""
+    anchors = [{'start_sec': 30.03, 'end_sec': 60.0}, {'start_sec': 34.5, 'end_sec': 50.0}]
+    assert uc.boundary_hints(33.0, anchors) == [30.03, 34.5]
+    assert uc.boundary_hints(33.0, anchors, {33.0}) == [34.5]
