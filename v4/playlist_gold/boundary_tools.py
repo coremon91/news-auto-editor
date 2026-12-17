@@ -202,8 +202,9 @@ class ShotFinder:
         starts = (first + np.arange(len(single)) + 1) / self.fps
         return starts, single
 
-    def find(self, lo, hi):
-        """[lo, hi] 안에서 새 장면이 시작하는 시각. 돌려줌 (시각, 점수) 또는 None."""
+    def find(self, lo, hi, first=False):
+        """[lo, hi] 안에서 새 장면이 시작하는 시각. 돌려줌 (시각, 점수) 또는 None.
+        보통은 마지막 전환, first=True 면 첫 전환 (방송 끝 구독 화면처럼 뒤에 움직이는 화면이 이어질 때)."""
         if hi - lo < 0.5 / self.fps:
             return None
         if self._load() == 'transnet':
@@ -212,22 +213,22 @@ class ShotFinder:
             except Exception as e:  # noqa: BLE001  TransNet 이 어떤 이유로든 안 되면 밝기 차이 방식으로라도
                 say(f'  (TransNet V2 오류라서 이번부터 밝기 차이 방식으로 찾습니다: {str(e)[:80]})')
                 self.method = 'brightness'
-                return self.find(lo, hi)
+                return self.find(lo, hi, first)
             pad = 0.5 / self.fps
             ok = (starts >= lo - pad) & (starts <= hi + pad)
             if not ok.any():
                 return None
-            i = last_peak(np.where(ok, single, -1.0), SHOT_MIN_SCORE)
+            i = last_peak(np.where(ok, single, -1.0), SHOT_MIN_SCORE, first=first)
             if i is None:
                 return None
             return round(float(starts[i]), 3), round(float(single[i]), 3)
         import segment_broadcast as sb
-        frames, first = sb.read_gray_frames(self.video['local_media'], lo, hi - lo, self.fps, self.ffmpeg)
-        found = sb.find_cut(frames, first, self.fps, 2.5)
+        frames, first_frame = sb.read_gray_frames(self.video['local_media'], lo, hi - lo, self.fps, self.ffmpeg)
+        found = sb.find_cut(frames, first_frame, self.fps, 2.5)
         return (found[0], found[2]) if found else None
 
 
-def last_peak(scores, min_score):
+def last_peak(scores, min_score, first=False):
     """틈 안 화면 전환이 여러 번이면 마지막 것 (= 새 기사로 넘어가는 전환).
     예: CQzGtbpYDSw 12:01 노란 테이프 -> (721.087) 경찰차 4프레임 -> (721.22) 앵커.
     가장 센 전환(721.087)을 고르면 다음 기사 처음에 앞 기사 화면 4프레임이 남음.
@@ -235,7 +236,9 @@ def last_peak(scores, min_score):
     s = np.asarray(scores, dtype=np.float32)
     peaks = [i for i in range(len(s)) if s[i] >= min_score
              and (i == 0 or s[i] >= s[i - 1]) and (i == len(s) - 1 or s[i] > s[i + 1])]
-    return peaks[-1] if peaks else None
+    if not peaks:
+        return None
+    return peaks[0] if first else peaks[-1]
 
 
 # ---------------------------------------------------------------- 3. 경계 하나 정하기
@@ -252,6 +255,22 @@ def search_window(t, a, b):
     return lo, hi
 
 
+END_TAIL_SEC = 3.0   # 마지막 말 뒤 이만큼 넘게 남으면 방송 끝 화면(구독하기 등)으로 봄
+
+
+def trim_broadcast_end(end, speech, shot_find, start=0.0):
+    """마지막 기사 끝이 방송 끝일 때: 마지막 말 뒤 긴 꼬리(유튜브 구독 화면 등)를 뺌.
+    마지막 말 끝 뒤 3초 안의 첫 화면 전환, 없으면 말 끝 + 1초. 돌려줌 (끝 시각, 어떻게).
+    예: C1pjOupVCdU 마지막 말 937.2초, 938~957초는 '구독하기' 화면."""
+    last = max((b for a, b in speech or () if start < a < end), default=None)
+    if last is None or end - last <= END_TAIL_SEC:
+        return end, '방송 끝'
+    found = shot_find(last, min(end, last + END_TAIL_SEC), first=True)
+    if found:
+        return found[0], '방송 끝 화면 앞 화면 전환'
+    return round(last + 1.0, 3), '방송 끝 (마지막 말 + 1초)'
+
+
 def choose_cut(t, speech, shot_find, max_dist=3.0, hints=()):
     """경계 후보 t 하나 -> (자를 시각, 어떻게, 틈). shot_find(lo, hi) -> (시각, 점수) 또는 None.
     hints: 앵커 얼굴이 나타난 시각들. t 의 틈에 화면 전환이 없으면 그 시각이 들어 있는 틈에서도 찾아 봄
@@ -265,8 +284,12 @@ def choose_cut(t, speech, shot_find, max_dist=3.0, hints=()):
             return found[0], '틈 안 화면 전환', gap
         for h in hints:
             g2 = find_gap(h, speech, max_dist=0.0)
-            if g2 and g2 != gap:
-                lo2, hi2 = search_window(h, *g2)
+            if not g2:
+                continue
+            lo2, hi2 = search_window(h, *g2)
+            # 다른 틈이거나, 같은 긴 틈이라도 앵커가 나온 자리 근처는 아직 안 봤으면 봄
+            # (C1pjOupVCdU 11:21: 틈 681.8~684.9, 후보 681.6 근처엔 전환 없음, 앵커는 683.7)
+            if (lo2, hi2) != (lo, hi):
                 found = shot_find(lo2, hi2)
                 if found:
                     return found[0], '앵커 화면이 나온 틈의 화면 전환', g2
