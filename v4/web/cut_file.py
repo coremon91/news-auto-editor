@@ -4,7 +4,7 @@ r"""웹 페이지에서 올린 방송 파일(또는 유튜브 주소) 한 편을
 
 웹 서버(web/server.py)가 작업 하나마다 이 파일을 따로 실행합니다. 손으로 실행할 수도 있습니다.
 
-    python web\cut_file.py --file D:\방송.mp4 [--stt whisper] [--whisper-model small] [--vision]
+    python web\cut_file.py --file D:\방송.mp4 [--stt whisper] [--whisper-model small] [--vision] [--section auto|local|all]
     python web\cut_file.py --url https://www.youtube.com/watch?v=XXXXXXXXXXX [--stt youtube]
 
 하는 일
@@ -125,7 +125,8 @@ def install_single_video(co, video):
 
 def build_run_args(video_id, a, config_path):
     args = ['run', '--video', video_id, '--program', a.program, '--stt', STT_MAP[a.stt],
-            '--whisper-model', a.whisper_model, '--mp4', '--no-compare', '--no-learn']
+            '--whisper-model', a.whisper_model, '--mp4', '--no-compare', '--no-learn',
+            '--section', getattr(a, 'section', 'auto')]
     if config_path:
         args = ['--config', str(config_path)] + args
     if not a.vision:
@@ -144,6 +145,8 @@ def main(argv=None):
     ap.add_argument('--stt', default='whisper', choices=sorted(STT_MAP))
     ap.add_argument('--whisper-model', default='small')
     ap.add_argument('--vision', action='store_true', help='화면 설명(VL 모델)도 쓰기 (느림)')
+    ap.add_argument('--section', default='auto', choices=['auto', 'local', 'all'],
+                    help='auto: 온에어 전체 파일(서울+광주+스포츠)이면 광주뉴스만 / local: 광주뉴스만 / all: 전부')
     ap.add_argument('--config', default=str(PG / 'config.json'))
     a = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):

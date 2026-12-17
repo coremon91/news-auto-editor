@@ -144,6 +144,9 @@ class WebTest(unittest.TestCase):
         self.assertEqual(j['title'], '8뉴스_20261213')
         self.assertEqual(j['options']['date'], '2026-12-13')
         self.assertEqual(j['options']['whisper_model'], 'medium')
+        self.assertEqual(j['options']['section'], 'auto')
+        code, body, _ = self.req('/api/upload?name=a.mp4&section=everything', raw=b'v' * 10)
+        self.assertIn('자를 범위', json.loads(body)['error'])
         job = self.q.get(d['id'])
         self.assertEqual(Path(job['upload']).stat().st_size, 5000)
         log = self.req('/api/log?id=' + d['id'])[1].decode()
@@ -217,6 +220,10 @@ class CutFileTest(unittest.TestCase):
         self.assertEqual(args[args.index('--stt') + 1], 'subtitle')
         for flag in ('--mp4', '--no-compare', '--no-learn'):
             self.assertIn(flag, args)
+        self.assertEqual(args[args.index('--section') + 1], 'auto')          # 기본: 온에어면 광주뉴스만
+        a.section = 'local'
+        args = cut_file.build_run_args('up_x', a, None)
+        self.assertEqual(args[args.index('--section') + 1], 'local')
 
     def test_file_id_is_stable_and_valid(self):
         with tempfile.TemporaryDirectory() as d:

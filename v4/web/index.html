@@ -92,6 +92,12 @@
         <select id="program"><option value="8news">저녁 8뉴스</option><option value="morningwide">아침 모닝와이드</option></select></div>
       <div><label>whisper 크기 (클수록 정확하지만 느림)</label><select id="model"></select></div>
     </div>
+    <label>자를 범위</label>
+    <select id="section">
+      <option value="auto">자동 — 온에어 전체 파일(서울+광주+스포츠)이면 광주뉴스만</option>
+      <option value="local">광주뉴스만 (중간 KBC 인사 ~ 영상뉴스 앞)</option>
+      <option value="all">전부 (방송 전체를 기사별로)</option>
+    </select>
     <label class="check"><input type="checkbox" id="vision"> 화면 설명(VL 모델)도 쓰기 — 더 똑똑하지만 오래 걸림</label>
     <div style="margin-top:14px; display:flex; gap:10px; align-items:center">
       <button id="go" type="button">자르기 시작</button>
@@ -152,7 +158,7 @@ function pick(f) { picked = f; $('picked').textContent = '고른 파일: ' + f.n
 
 function options() {
   return {title: $('title').value.trim(), date: $('date').value, program: $('program').value,
-          whisper_model: $('model').value, vision: $('vision').checked ? '1' : ''};
+          whisper_model: $('model').value, section: $('section').value, vision: $('vision').checked ? '1' : ''};
 }
 
 $('go').onclick = async () => {
@@ -196,7 +202,7 @@ function jobHtml(j) {
   else if (j.state === 'running') info = '[' + j.step + '/' + j.total + '] ' + esc(j.step_text) + ' · ' + dur(Date.now() / 1000 - j.started) + ' 지남';
   else if (j.state === 'done') info = '기사 ' + j.items + '개 · zip ' + gb(j.zip_size) + ' · 걸린 시간 ' + dur(j.ended - j.started);
   const o = j.options || {};
-  const opt = (j.source === 'youtube' ? '유튜브' : '파일') + ' · ' + (o.stt === 'youtube' ? '유튜브 자막' : 'whisper ' + o.whisper_model) + (o.vision ? ' · 화면 설명' : '') + (o.date ? ' · ' + o.date : '');
+  const opt = (j.source === 'youtube' ? '유튜브' : '파일') + ' · ' + (o.stt === 'youtube' ? '유튜브 자막' : 'whisper ' + o.whisper_model) + (o.section === 'local' ? ' · 광주뉴스만' : o.section === 'all' ? ' · 전부' : '') + (o.vision ? ' · 화면 설명' : '') + (o.date ? ' · ' + o.date : '');
   let btn = '';
   if (j.has_zip) btn += '<a href="/api/download?id=' + encodeURIComponent(j.id) + '"><button type="button">zip 받기</button></a>';
   btn += '<button type="button" class="ghost" data-log="' + esc(j.id) + '">' + (openLogs.has(j.id) ? '기록 닫기' : '기록 보기') + '</button>';

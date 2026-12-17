@@ -43,6 +43,7 @@ VIDEO_EXT = {'.mp4', '.mkv', '.mov', '.ts', '.m2ts', '.mts', '.mxf', '.avi', '.w
              '.m4v', '.wmv', '.flv'}
 WHISPER_MODELS = ['small', 'medium', 'large-v3-turbo']
 PROGRAMS = ['8news', 'morningwide']
+SECTIONS = ['auto', 'local', 'all']   # 자를 범위: 자동 / 광주뉴스만 / 전부
 STEP = re.compile(r'^\s*\[(\d+)/(\d+)\]\s*(.*)')
 WHISPER_PROGRESS = re.compile(r'\d+:\d\d\s*/\s*\d+:\d\d.*\(\d+%\)')
 SESSION_HOURS = 24 * 14
@@ -275,6 +276,7 @@ class Queue:
             cmd += ['--date', o['date']]
         if o.get('vision'):
             cmd.append('--vision')
+        cmd += ['--section', o.get('section') or 'auto']
         env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1', PYTHONUNBUFFERED='1')
         flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         proc = subprocess.Popen(cmd, cwd=str(V4), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -389,9 +391,12 @@ def clean_options(q):
         raise ValueError('whisper 크기가 이상합니다.')
     if program not in PROGRAMS:
         raise ValueError('방송 종류가 이상합니다.')
+    section = q.get('section') or 'auto'
+    if section not in SECTIONS:
+        raise ValueError('자를 범위가 이상합니다.')
     if date and not re.fullmatch(r'20\d\d-[01]\d-[0-3]\d', date):
         raise ValueError('날짜는 2026-12-14 모양으로 적어 주세요.')
-    return {'stt': stt, 'whisper_model': model, 'program': program, 'date': date,
+    return {'stt': stt, 'whisper_model': model, 'program': program, 'date': date, 'section': section,
             'vision': q.get('vision') in ('1', 'true', 'on', True)}
 
 
