@@ -38,8 +38,10 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import local_section as ls
 import numpy as np
 import pg_common as pg
+from local_section import LOCAL_GREETING, OTHER_SIGNOFF
 
 HERE = Path(__file__).resolve().parent
 REMOTE = HERE.parent / 'remote_llm'
@@ -63,6 +65,7 @@ EXCEPTION_KO = {
 }
 DEFAULTS = {
     'pause_candidate_sec': 1.2,   # 이만큼 긴 무음 끝 = 자르기 후보
+    'speech_gap_candidate_sec': 2.0,  # 말소리(VAD) 틈이 이만큼 길어도 후보 (너무 짧게 잡으면 LLM 호출이 늘어남)
     'merge_candidates_sec': 4.0,  # 이보다 가까운 후보는 하나로
     'no_talk_min_sec': 6.0,       # 소리는 나는데 말이 이만큼 없으면 "말 없음(음악/화면)"
     'vision_around_sec': 6.0,     # 화면 설명: 자르기 후보 앞뒤 이만큼만 (방송 전체를 3초마다 하지 않음)
@@ -74,6 +77,7 @@ DEFAULTS = {
     'span_view_sec': 45.0,        # 판단할 구간 안에서 볼 길이 (앞부분)
     'span_tail_sec': 12.0,        # 긴 구간이면 끝부분도 이만큼 같이 봄
     'few_shot': 4,                # 같이 보여 줄 과거 사례 수
+    'holidays': [],               # 설·추석·대체공휴일 날짜 ["2027-02-08", ...] (주말과 날짜가 같은 공휴일은 자동)
     'review_below': 0.6,          # 확신이 이보다 낮으면 사람 확인
     'filler_hash_bits': 10,       # 필러 지문 1장당 다른 점 허용 (64점 중)
     'filler_min_sec': 3,
@@ -268,7 +272,7 @@ def next_onset(silences, t, limit=3.0):
     return round(t, 3)
 
 
-def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, signoff_re):
+def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, signoff_re, speech=None):
     """자를 수 있는 자리 후보를 넉넉하게. [{time_sec, sources}] (가까운 것은 하나로 합침)."""
     raw = [(0.0, 'start')]
     for s in seg_doc.get('segments', []):
@@ -277,6 +281,11 @@ def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration,
         raw.append((seg_doc['closing']['start_sec'], 'face_closing'))
     for a, b in silences:
         if b - a >= params['pause_candidate_sec'] and 0 < b < duration and not mid_sentence(b, transcript):
+            raw.append((round(b, 3), 'pause'))
+    # 소리 크기 무음은 작은 잡음에 잘게 끊겨 놓칠 수 있음 -> 말소리(Silero VAD) 틈도 봄
+    # (up_a52806228fbb 27:05: 말 틈은 2.4초인데 무음은 가장 긴 게 0.6초라 새 기사 자리가 후보에 없었음)
+    for (_, a), (b, _) in zip(speech or (), (speech or ())[1:]):
+        if b - a >= params['speech_gap_candidate_sec'] and 0 < b < duration and not mid_sentence(b, transcript):
             raw.append((round(b, 3), 'pause'))
     for s in transcript:
         if signoff_re.search(s['text']):
@@ -874,9 +883,7 @@ def merge_short_items(items, transcript, signoff_re, min_sec=15.0):
 # ================================================================ 3-3. 온에어 전체 파일: 광주뉴스(2부)만 고르기
 # KBC 8뉴스 온에어 1시간 파일 = ① 서울(SBS) 뉴스 → ② 광주(KBC) 뉴스 → ③ 스포츠 (+ 광고·날씨).
 # 12-17 주인: 필요한 건 ②만. 시작 = 중간에 KBC 타이틀이 들어가고 "시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다",
-# 끝 = 말 없이 노래만 나오는 '영상뉴스' 바로 앞 (ONAIR1080PGM_20261216_2000: 23:58 인사, 38:30 영상뉴스 17초).
-LOCAL_GREETING = re.compile(r'여러분[\s,.]*안녕하(?:십니까|세요)')
-OTHER_SIGNOFF = re.compile(r'(?:SBS|sbs|에스비에스)\s*(?:뉴스\s*)?([가-힣]{2,4})\s*(?:기자\s*)?입니다')
+# 끝 = 평일은 말 없이 노래만 나오는 '영상뉴스' 바로 앞, 주말·휴일은 영상뉴스가 없어서 광고 바로 앞 (12-23 주인) (ONAIR1080PGM_20261216_2000: 23:58 인사, 38:30 영상뉴스 17초).
 
 
 def greeting_span_keeps_intro(spans, decisions, views, min_chars=15):
@@ -917,15 +924,9 @@ def find_local_start(items, transcript, signoff_re, min_start=180.0):
     1) 방송 중간의 "여러분 안녕하십니까" (앞에 KBC 기자 끝인사가 없어야 함 = 앞부분은 서울 뉴스)
     2) 없으면: SBS 기자 끝인사만 나오다가 처음 KBC 기자 끝인사가 나온 기사의 시작."""
     segs = sorted(transcript, key=lambda x: x['start_sec'])
-    for seg in segs:
-        if seg['start_sec'] < min_start or 'SBS' in seg['text'].upper():
-            continue
-        m = LOCAL_GREETING.search(seg['text'])
-        if m and m.start() <= 15:
-            before = ' '.join(x['text'] for x in segs if x['end_sec'] <= seg['start_sec'] + 0.5)
-            if not signoff_re.search(before):
-                return seg['start_sec'], '중간 인사'
-            break
+    start = ls.local_greeting_start(segs, signoff_re, min_start)
+    if start is not None:
+        return start, ls.GREETING_HOW
     seen_other = False
     for it in items:
         text = item_text(it, segs)
@@ -938,24 +939,8 @@ def find_local_start(items, transcript, signoff_re, min_start=180.0):
     return None, ''
 
 
-def find_local_end(items, transcript, music_sec=12.0, talk_sec=1.5):
-    """광주뉴스 끝 = 광주 기사 다음에 오는, 말 없이 음악만 music_sec(12초) 넘게 나오는 틈(영상뉴스) 바로 앞.
-    없으면 SBS 기자 끝인사가 다시 나오는 기사(스포츠) 앞. 그것도 없으면 None."""
-    segs = sorted(transcript, key=lambda x: x['start_sec'])
-    for a, b in zip(items, items[1:]):
-        gap = b['start_sec'] - a['end_sec']
-        if gap < music_sec:
-            continue
-        talk = sum(max(0.0, min(x['end_sec'], b['start_sec']) - max(x['start_sec'], a['end_sec'])) for x in segs)
-        if talk < talk_sec:
-            return a['end_sec'], f'말 없는 음악 {gap:.0f}초 (영상뉴스)'
-    for it in items[1:]:
-        if OTHER_SIGNOFF.search(item_text(it, segs)):
-            return it['start_sec'], 'SBS 기자 끝인사 (스포츠)'
-    return None, ''
-
-
-def pick_section(items, transcript, signoff_re, mode='auto', music_sec=12.0):
+def pick_section(items, transcript, signoff_re, mode='auto', speech=None, anchors=(), breaks=(),
+                 broadcast_date=None, holidays=()):
     """mode: all = 전부, local = 광주뉴스만 (못 찾으면 전부 + 경고), auto = 온에어 전체 파일로 보이면 광주뉴스만.
     돌려줌: (기사 목록, 정보 dict 또는 None)."""
     if mode == 'all' or not items:
@@ -972,16 +957,20 @@ def pick_section(items, transcript, signoff_re, mode='auto', music_sec=12.0):
         if it['start_sec'] < start:
             it = dict(it, start_sec=round(start, 3), notes=it['notes'] + ['광주뉴스 시작 앞 뺌'])
         kept.append(it)
-    end, how_e = find_local_end(kept, transcript, music_sec)
+    day_off, day = ls.day_kind(broadcast_date, holidays)
+    end, how_e, sure = ls.find_end(transcript, start, signoff_re, speech, anchors, [it['start_sec'] for it in kept],
+                                   breaks, day_off)
     if end is None:
-        say('  주의: 광주뉴스 끝(영상뉴스)을 찾지 못해서 시작부터 끝까지 남깁니다. 마지막 기사를 확인해 주세요.')
-        if kept:
-            kept[-1] = dict(kept[-1], needs_review=True, notes=kept[-1]['notes'] + ['광주뉴스 끝을 못 찾음 (확인)'])
+        say('  주의: 광주뉴스 끝을 찾지 못해서 시작부터 끝까지 남깁니다. 마지막 기사를 확인해 주세요.')
     else:
-        kept = [it for it in kept if it['start_sec'] < end - 0.5]
+        # 끝이 기사 한가운데면 (마지막 기사에 영상뉴스·광고·스포츠가 붙음) 그 기사를 끝에서 자름
+        kept = [dict(it, end_sec=min(it['end_sec'], end)) for it in kept if it['start_sec'] < end - 0.5]
+    if kept and not sure:
+        note = '광주뉴스 끝을 못 찾음 (확인)' if end is None else '광주뉴스 끝이 확실하지 않음 (확인)'
+        kept[-1] = dict(kept[-1], needs_review=True, notes=kept[-1]['notes'] + [note])
     for n, it in enumerate(kept, 1):
         it['item_no'] = n
-    info = {'start': start, 'start_how': how_s, 'end': end, 'end_how': how_e or '못 찾음',
+    info = {'start': start, 'start_how': how_s, 'end': end, 'end_how': (how_e or '못 찾음') + (f', {day}' if day else ''),
             'dropped': len(items) - len(kept)}
     say(f'  광주뉴스만: {fmt_time(start)} ({how_s}) ~ {fmt_time(end) if end is not None else "끝"} '
         f'({how_e or "끝을 못 찾음"}). 기사 {len(kept)}개 남기고 {info["dropped"]}개 뺌 (서울 뉴스·스포츠·날씨·광고)')
@@ -1036,6 +1025,25 @@ def boundary_times(items, duration):
                    if 0 < t < duration - 0.01})
 
 
+CONTINUES = re.compile(r'^\s*(?:또|또한|이어|이와\s*함께|이에\s*대해|이에\s*따라|특히|하지만|그러나|반면)(?=[\s,])')
+
+
+def flag_continuing_starts(items, transcript, anchors, near_sec=3.0):
+    """앵커 얼굴도 없이 "또 …", "하지만 …"처럼 앞말을 잇는 말로 시작하는 기사는 잘못 자른 것일 수 있음 -> ★확인.
+    LLM 확신이 0.95 여도 틀린 적이 있음 (up_a52806228fbb 4번 기사 "또 농협중앙회, …")."""
+    segs = sorted(transcript, key=lambda x: x['start_sec'])
+    for it in items:
+        first = next((x for x in segs if x['start_sec'] >= it['start_sec'] - 0.5), None)
+        if first is None or first['start_sec'] >= it['end_sec'] or not CONTINUES.search(first['text']):
+            continue
+        if any(a['start_sec'] - near_sec <= it['start_sec'] <= a['end_sec'] for a in anchors):
+            continue
+        it['needs_review'] = True
+        it['notes'].append('앞말을 잇는 말로 시작 (앞 기사와 이어지는지 확인)')
+        say(f'  {it["item_no"]}번 기사가 "{first["text"][:20]}"로 시작해요. 앞 기사와 이어질 수 있어서 ★확인으로 남깁니다.')
+    return items
+
+
 def boundary_hints(t, anchors, greeted=()):
     """경계 t 근처(3초)에서 앵커 얼굴이 나타난 시각들. 방송 시작 인사를 뺀 자리(greeted)면 t 뒤쪽만."""
     hints = [a['start_sec'] for a in anchors if abs(a['start_sec'] - t) <= 3.0]
@@ -1081,7 +1089,8 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=(), an
     moved, how, counts = {}, {}, {}
     for t in boundary_times(items, duration):
         hints = boundary_hints(t, anchors, greeted)
-        cut, kind, _ = bt.choose_cut(t, speech, shot_find, hints=hints)
+        near = bt.drop_faint_noise(t, speech, transcript, lambda lo, hi: bt.read_audio(config, video, lo, hi))
+        cut, kind, _ = bt.choose_cut(t, near, shot_find, hints=hints)
         moved[t], how[t] = cut, kind
         counts[kind] = counts.get(kind, 0) + 1
     say(f'  경계 {len(moved)}곳 ({"Silero VAD" if method == "silero" else "소리 크기"} + '
@@ -1440,8 +1449,14 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
         say(f'  자막은 없지만 사람 말소리가 있는 곳 {len(heard)}곳 (음악만 나오는 필러로 보지 않음): '
             + ', '.join(f'{fmt_time(a)}~{fmt_time(b)}' for a, b in heard[:5]))
     anchors = seg_doc.get('anchor_intervals', [])
-    cands = gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, co.SIGNOFF)
-    spans = make_spans(cands, duration, anchors, fillers, no_talk)
+    cands = gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, co.SIGNOFF, speech)
+    window = seg_doc.get('section')
+    kept = ls.clip_candidates(cands, window, params['merge_candidates_sec'])
+    end = duration
+    if kept is not cands:
+        say(f'  광주뉴스 밖의 후보 {len(cands) - len(kept) + 1}곳은 보지 않습니다.')
+        cands, end = kept, min(duration, window['end'] or duration)
+    spans = make_spans(cands, end, anchors, fillers, no_talk)
     say(f'  후보 {len(spans)}곳 (얼굴 후보 {len(seg_doc.get("segments", []))}곳 + 무음·끝인사·필러), '
         f'알려진 필러 {len(fillers)}번, 말 없는 구간 {len(no_talk)}곳')
 
@@ -1465,7 +1480,7 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
     say(f'  {len(rows)}줄: {out / "timeline.txt"}')
 
     return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label, 'silences': silences,
-            'transcript': transcript}
+            'transcript': transcript, 'speech': speech}
 
 
 def cmd_run(args):
@@ -1502,9 +1517,14 @@ def cmd_run(args):
     items = drop_opening(items, transcript, seg_doc.get('anchor_intervals', []))
     items = merge_short_items(items, transcript, co.SIGNOFF)
     items = merge_same_topic(items, transcript, co.SIGNOFF)
-    items, section = pick_section(items, transcript, co.SIGNOFF, getattr(args, 'section', 'auto'))
+    items, section = pick_section(items, transcript, co.SIGNOFF, getattr(args, 'section', 'auto'),
+                                  tl['speech'], seg_doc.get('anchor_intervals', []),
+                                  breaks=[s['start_sec'] for s, d in zip(spans, decisions)
+                                          if d.get('decision') in ('skip', 'filler')],
+                                  broadcast_date=video.get('broadcast_date'), holidays=params['holidays'])
     items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript,
                       anchors=seg_doc.get('anchor_intervals', []))
+    items = flag_continuing_starts(items, transcript, seg_doc.get('anchor_intervals', []))
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
                                        'llm': llm_label, 'vision': vision_label, 'items': items})

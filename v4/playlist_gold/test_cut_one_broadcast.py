@@ -385,3 +385,43 @@ def test_load_audio_16k_with_real_ffmpeg(tmp_path):
     assert 0.1 < float(abs(audio).max()) <= 1.0
     with pytest.raises(SystemExit):
         co.load_audio_16k(tmp_path / 'missing.mp4')
+
+
+def test_anchor_is_the_face_that_keeps_coming_back_to_the_same_seat():
+    # up_a52806228fbb: 인터뷰 손님이 한 번 길게(200장) 나와서 앵커(여러 번, 186장) 대신 뽑혔음
+    guest = np.arange(864, 1064)
+    anchor = np.concatenate([np.arange(t, t + 9) for t in range(1270, 2270, 100)])
+    mayor = np.concatenate([np.arange(t, t + 6) for t in range(1300, 2300, 100)])
+    times = np.concatenate([guest, anchor, mayor]).astype(float)
+    labels = np.array([0] * len(guest) + [1] * len(anchor) + [2] * len(mayor))
+    boxes = np.zeros((len(times), 4))
+    boxes[:, 2] = 0.09
+    boxes[labels == 0, 0] = 0.30
+    boxes[labels == 1, 0] = 0.22
+    boxes[labels == 2, 0] = np.repeat(np.linspace(0.05, 0.85, 10), 6)   # 나올 때마다 다른 자리
+    assert co.pick_anchor_clusters(labels, 1)[0] == [0]
+    assert co.pick_anchor_clusters(labels, 1, times=times, boxes=boxes)[0] == [1]
+    only_guest = labels == 0                                # 돌아온 사람이 없으면 예전처럼 많이 나온 얼굴
+    assert co.pick_anchor_clusters(labels[only_guest], 1, times=times[only_guest], boxes=boxes[only_guest])[0] == [0]
+
+
+def test_step_faces_looks_only_inside_local_news(tmp_path):
+    import pg_common as pg
+    guest, anchor = np.eye(128, dtype=np.float32)[0], np.eye(128, dtype=np.float32)[1]
+    times = np.array([float(t) for t in range(100, 300)] + [float(t) for t in range(1270, 1300)])
+    emb = np.array([guest] * 200 + [anchor] * 30)
+    (tmp_path / 'faces').mkdir()
+    np.savez(tmp_path / 'faces' / 'v.npz', time_sec=times, embedding=emb, score=np.ones(230),
+             bbox=np.tile([0.2, 0.1, 0.09, 0.2], (230, 1)), crop=np.zeros((230, 112, 112, 3), np.uint8),
+             fps=np.array(30.0), sample_sec=np.array(1.0), frames_read=np.array(108000))
+    config = pg.load_config(None)
+    window = {'start': 1267.5, 'end': 2600.0, 'how': '중간 인사'}
+    import anchor_faces as af
+    from unittest import mock
+    with mock.patch.object(af, 'contact_sheet'):
+        whole = co.step_faces(config, tmp_path, {'video_id': 'v'}, tmp_path)
+        assert whole[1][0]['centroid'][0] == 1.0          # 손님 (한 번씩만 나와서 많이 나온 얼굴)
+        local = co.step_faces(config, tmp_path, {'video_id': 'v'}, tmp_path, window)
+        assert local[1][0]['centroid'][1] == 1.0 and local[3]   # 범위가 바뀌면 저장된 앵커를 다시 고름
+        assert min(local[0]['time_sec']) == 1270.0
+        assert not co.step_faces(config, tmp_path, {'video_id': 'v'}, tmp_path, window)[3]

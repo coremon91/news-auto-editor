@@ -49,6 +49,7 @@ REMOTE = HERE.parent / 'remote_llm'
 SCHEMA = 'kbc.one-broadcast-test/1'
 # 방송 영상 하나에는 앵커가 한 명만 나옵니다 (여자/남자 앵커는 방송마다 번갈아 나옴).
 ANCHORS_PER_BROADCAST = 1
+ANCHOR_PICK = 'seat-visits/1'  # 앵커 고르는 방법이 바뀌면 이 이름도 바꿔서 저장된 anchors.json 을 다시 만듦
 
 FACE_MODEL_URLS = {
     'yunet_model': 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/'
@@ -169,12 +170,37 @@ def choose_broadcast(catalog, program='8news', min_clips=3):
     )
 
 
-def pick_anchor_clusters(labels, count=2, min_ratio=0.2, min_faces=20):
-    """가장 많이 나온 얼굴 군집부터. 둘째 앵커는 첫째의 min_ratio 이상 나와야 앵커로 봅니다
+def seat_visits(times, boxes, min_faces=4, apart_sec=20.0, dx=0.03, dw=0.015):
+    """한 사람의 얼굴이 "늘 앉는 자리"에 몇 번 따로 나왔나.
+    앵커는 기사마다 같은 자리·같은 크기로 돌아옵니다. 스튜디오에 나온 손님은 오래 나와도 한 번이고,
+    기사 속 인물은 나올 때마다 자리가 다릅니다. boxes: [x, y, 너비, 높이] (화면 = 1)."""
+    boxes = np.asarray(boxes, dtype=np.float64)
+    width = boxes[:, 2]
+    center = boxes[:, 0] + width / 2
+    seated = (np.abs(center - np.median(center)) <= dx) & (np.abs(width - np.median(width)) <= dw)
+    visits, count, last = 0, 0, None
+    for t in np.sort(np.asarray(times)[seated]):
+        count = count + 1 if last is not None and t - last < apart_sec else 1
+        visits += count == min_faces
+        last = t
+    return visits
+
+
+def pick_anchor_clusters(labels, count=2, min_ratio=0.2, min_faces=20, times=None, boxes=None, min_visits=3):
+    """앵커로 볼 얼굴 군집. times 와 boxes 가 있으면 같은 자리에 여러 번 돌아온 사람부터 고릅니다
+    (up_a52806228fbb: 한 번 길게 나온 인터뷰 손님 200장 > 앵커 186장이라 손님을 앵커로 잘못 골랐음).
+    min_visits 번 넘게 돌아온 사람이 없거나 자리 정보가 없으면 가장 많이 나온 얼굴부터.
+    둘째 앵커는 첫째의 min_ratio 이상 나와야 앵커로 봅니다
     (기자 스탠드업처럼 잠깐 나온 얼굴을 앵커로 잘못 잡지 않게)."""
+    labels = np.asarray(labels)
     ks, counts = np.unique(labels, return_counts=True)
-    order = [int(k) for k, _ in sorted(zip(ks, counts), key=lambda x: -x[1])]
     sizes = dict(zip((int(k) for k in ks), (int(c) for c in counts)))
+    visits = dict.fromkeys(sizes, 0)
+    if times is not None and boxes is not None:
+        for k in sizes:
+            n = seat_visits(np.asarray(times)[labels == k], np.asarray(boxes)[labels == k])
+            visits[k] = n if n >= min_visits else 0
+    order = sorted(sizes, key=lambda k: (-visits[k], -sizes[k]))
     chosen = []
     for k in order[:count]:
         if not chosen or (sizes[k] >= min_faces and sizes[k] >= min_ratio * sizes[chosen[0]]):
@@ -563,8 +589,10 @@ def ensure_face_models(config):
         urllib.request.urlretrieve(url, str(path))
 
 
-def step_faces(config, root, video, out):
+def step_faces(config, root, video, out, window=None):
+    """window(광주뉴스 범위)가 있으면 그 안에 나온 얼굴만 봅니다 (서울 뉴스 손님·앵커가 뽑히지 않게)."""
     import anchor_faces as af
+    import local_section as ls
 
     npz = root / 'faces' / f'{video["video_id"]}.npz'
     if not npz.exists():
@@ -576,13 +604,19 @@ def step_faces(config, root, video, out):
         )
     with np.load(npz) as z:
         faces = {k: z[k] for k in z.files}
+    if window:
+        keep = np.array([ls.inside(t, window) for t in faces['time_sec']], dtype=bool)
+        if keep.any():
+            faces = {k: v[keep] if np.ndim(v) and len(v) == len(keep) else v for k, v in faces.items()}
     anchors_path = out / 'anchors.json'
     per_video = int(config['faces'].get('anchors_per_broadcast', ANCHORS_PER_BROADCAST))
     recomputed = False
     if anchors_path.exists():
         saved = pg.read_json(anchors_path)
-        if saved.get('anchors_per_broadcast') != per_video:
-            # made by an older version (2 anchors per video): redo it, and the cuts that used it
+        if saved.get('anchors_per_broadcast') != per_video or saved.get('pick') != ANCHOR_PICK \
+                or saved.get('section') != window:
+            # made by an older version (2 anchors per video, or most faces wins) or for another
+            # section: redo it, and the cuts that used it
             for old in out.glob('anchor_*.jpg'):
                 old.unlink()
             anchors_path.unlink()
@@ -595,7 +629,9 @@ def step_faces(config, root, video, out):
         labels, cents = af.cluster_embeddings(
             faces['embedding'], config['faces']['cluster_similarity']
         )
-        chosen, sizes = pick_anchor_clusters(labels, per_video)
+        chosen, sizes = pick_anchor_clusters(
+            labels, per_video, times=faces['time_sec'], boxes=faces['bbox']
+        )
         anchors = []
         for key, k in zip('ABCDEFGH', chosen):
             mask = labels == k
@@ -616,6 +652,8 @@ def step_faces(config, root, video, out):
                 'generated_at': pg.now(),
                 'scope': video['video_id'],
                 'anchors_per_broadcast': per_video,
+                'pick': ANCHOR_PICK,
+                'section': window,
                 'anchors': anchors,
             },
         )
@@ -1058,7 +1096,7 @@ def write_csv(path, rows):
 
 
 def prepare_broadcast(args, total=7):
-    """1~5단계: 방송 고르기, 내려받기, 앵커 얼굴, 얼굴 자르기 후보, 자막. 내용 이해 단계(understand_cut.py)도 씁니다."""
+    """1~5단계: 방송 고르기, 내려받기, 자막 (+ 광주뉴스 범위), 앵커 얼굴, 얼굴 자르기 후보. 내용 이해 단계(understand_cut.py)도 씁니다."""
     config = pg.load_config(args.config if Path(args.config).exists() else None)
     root = pg.data_root(config)
     say(f'[1/{total}] 방송 고르기 (자료 폴더: {root})')
@@ -1091,10 +1129,20 @@ def prepare_broadcast(args, total=7):
     if not video.get('local_media'):
         raise SystemExit('[실패] 방송 영상을 받지 못했습니다. 위의 yt-dlp 오류를 보세요.')
 
-    say(f'[3/{total}] 앵커 얼굴 찾기')
-    faces, anchors, label_of, recomputed = step_faces(config, root, video, out)
+    say(f'[3/{total}] 자막(STT) 준비')
+    tr = step_transcript(config, video, out, args.stt, args.whisper_model)
+    say(f'  자막: {tr["source"]} ({len(tr["segments"])}줄)')
 
-    say(f'[4/{total}] 앵커 얼굴로 자르기 후보 만들기')
+    import local_section as ls
+    window = ls.find_window(tr['segments'], SIGNOFF, getattr(args, 'section', 'all'))
+    if window:
+        end = fmt_time(window['end']) if window['end'] is not None else '파일 끝'
+        say(f'  광주뉴스를 먼저 찾았습니다: {fmt_time(window["start"])} ({window["how"]}) ~ {end}. 이 안에서만 앵커를 고릅니다.')
+
+    say(f'[4/{total}] 앵커 얼굴 찾기')
+    faces, anchors, label_of, recomputed = step_faces(config, root, video, out, window)
+
+    say(f'[5/{total}] 앵커 얼굴로 자르기 후보 만들기')
     import segment_broadcast as sb
 
     seg_path = out / 'segments_faces.json'
@@ -1106,13 +1154,10 @@ def prepare_broadcast(args, total=7):
         seg_doc, _ = sb.segment_broadcast(config, video, faces, anchors, label_of)
         if seg_doc is None:
             raise SystemExit('[실패] 앵커 화면을 찾지 못했습니다. anchor_A.jpg를 확인해 주세요.')
+        seg_doc['section'] = window
         save(seg_path, seg_doc)
     segments = seg_doc['segments']
     say(f'  후보 기사 {len(segments)}개')
-
-    say(f'[5/{total}] 자막(STT) 준비')
-    tr = step_transcript(config, video, out, args.stt, args.whisper_model)
-    say(f'  자막: {tr["source"]} ({len(tr["segments"])}줄)')
 
     return config, root, catalog, video, out, seg_doc, tr
 

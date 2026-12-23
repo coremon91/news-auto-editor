@@ -466,6 +466,8 @@ ONAIR_TR = [
     {'start_sec': 2327.6, 'end_sec': 2492.0, 'text': '스포츠 뉴스입니다. 이현중 선수 G리그 활약. SBS 홍석준입니다.'},
     {'start_sec': 2847.8, 'end_sec': 2938.0, 'text': '전국에 겨울비, 내일 아침 기온 뚝 떨어지겠습니다. 날씨였습니다.'},
 ]
+# 위 자막은 일부만 옮긴 것. 말소리는 1673~2267초에도 이어지고, 2310.54~2327.35 만 음악(영상뉴스)
+ONAIR_SPEECH = [(1300.0, 1430.0), (1440.4, 2310.54), (2327.35, 2662.0), (2688.0, 2938.0)]
 
 
 def _onair_items():
@@ -499,7 +501,7 @@ def test_onair_greeting_span_keeps_first_local_intro():
 
 
 def test_onair_keeps_only_local_news_section():
-    items, info = uc.pick_section(_onair_items(), ONAIR_TR, co.SIGNOFF, 'auto')
+    items, info = uc.pick_section(_onair_items(), ONAIR_TR, co.SIGNOFF, 'auto', ONAIR_SPEECH)
     assert [i['title'] for i in items] == ['전남광주 산불진화 헬기 무단 탑승 적발', '행안부 장관 임명 강행 후 여론 역풍',
                                          '전남광주 취업자 수 증가']
     assert items[0]['start_sec'] == 1440.4 and items[-1]['end_sec'] == 2310.54
@@ -511,7 +513,7 @@ def test_onair_keeps_only_local_news_section():
 
 def test_onair_start_by_signoff_switch_when_greeting_missed():
     tr = [x for x in ONAIR_TR if '안녕하십니까' not in x['text']]
-    items, info = uc.pick_section(_onair_items(), tr, co.SIGNOFF, 'auto')
+    items, info = uc.pick_section(_onair_items(), tr, co.SIGNOFF, 'auto', ONAIR_SPEECH)
     assert info['start_how'] == 'SBS→KBC 기자 끝인사' and items[0]['start_sec'] == 1438.47 and len(items) == 3
 
 
@@ -857,3 +859,138 @@ def test_greeting_cut_not_pulled_back_to_anchor():
     anchors = [{'start_sec': 30.03, 'end_sec': 60.0}, {'start_sec': 34.5, 'end_sec': 50.0}]
     assert uc.boundary_hints(33.0, anchors) == [30.03, 34.5]
     assert uc.boundary_hints(33.0, anchors, {33.0}) == [34.5]
+
+
+# ---------------------------------------------------------------- up_a52806228fbb (12-17 온에어) 3번 기사
+def tone(parts, rate=16000):
+    """[(길이 초, 소리 크기)] -> 소리."""
+    return np.concatenate([np.full(int(sec * rate), level, dtype=np.float32) for sec, level in parts])
+
+
+def test_faint_noise_after_signoff_does_not_split_the_gap():
+    import boundary_tools as bt
+    speech = [(1574.7, 1577.0), (1577.2, 1578.0), (1578.8, 1581.4)]
+    tr = [{'start_sec': 1575.38, 'end_sec': 1576.76, 'text': 'KBC 이상환입니다.'},
+          {'start_sec': 1578.12, 'end_sec': 1581.88, 'text': '민형배 전남광주 통합특별시장의 정부'}]
+
+    def shot(lo, hi):                     # 앵커로 바뀌는 화면 1577.6
+        return (1577.6, 0.9) if lo <= 1577.6 <= hi else None
+
+    def sound(noise):
+        return lambda lo, hi: tone([(1574.7 - lo, 0.001), (2.3, 0.05), (0.2, 0.001), (0.8, noise), (0.8, 0.001),
+                                    (2.6, 0.05), (hi - 1581.4, 0.001)])
+
+    assert bt.choose_cut(1577.01, speech, shot)[:2] == (1577.1, '틈 가운데')      # 예전: 앞 기사 화면이 0.5초 남음
+    near = bt.drop_faint_noise(1577.01, speech, tr, sound(0.007))
+    assert near == [(1574.7, 1577.0), (1578.8, 1581.4)]
+    assert bt.choose_cut(1577.01, near, shot)[:2] == (1577.6, '틈 안 화면 전환')
+    # 크게 들리는 말(자막이 놓친 말), 자막이 있는 작은 말, 소리를 못 읽은 때는 그대로
+    assert bt.drop_faint_noise(1577.01, speech, tr, sound(0.04)) == speech
+    said = tr + [{'start_sec': 1577.2, 'end_sec': 1578.0, 'text': '네'}]
+    assert bt.drop_faint_noise(1577.01, speech, said, sound(0.007)) == speech
+    assert bt.drop_faint_noise(1577.01, speech, tr, lambda lo, hi: np.zeros(0)) == speech
+
+
+def test_long_speech_gap_is_a_candidate_even_when_silence_is_broken_up():
+    speech = [(1622.1, 1625.3), (1627.7, 1629.9), (1630.2, 1632.9)]
+    silences = [(1625.25, 1625.56), (1625.73, 1626.36), (1626.86, 1627.3)]
+    tr = [{'start_sec': 1607.3, 'end_sec': 1625.06, 'text': '또 농협중앙회, 수협중앙회 등'},
+          {'start_sec': 1627.4, 'end_sec': 1633.98, 'text': '올겨울 포근한 날씨가 이어지면서'}]
+
+    def times(**kw):
+        cands = uc.gather_candidates({'segments': []}, silences, tr, [], [], 1700.0, P, co.SIGNOFF, **kw)
+        return [c['time_sec'] for c in cands]
+
+    assert times() == [0.0]
+    assert times(speech=speech) == [0.0, 1627.4]
+
+
+def test_item_starting_with_a_continuing_word_is_flagged():
+    def item(start, end):
+        return {'item_no': 1, 'start_sec': start, 'end_sec': end, 'needs_review': False, 'notes': []}
+    tr = [{'start_sec': 10.0, 'end_sec': 20.0, 'text': '또 농협중앙회, 수협중앙회 등'},
+          {'start_sec': 40.0, 'end_sec': 50.0, 'text': '또래 상담 학생들이 늘고 있습니다'}]
+    items = uc.flag_continuing_starts([item(9.8, 30.0), item(39.8, 60.0)], tr, [])
+    assert [i['needs_review'] for i in items] == [True, False]
+    items = uc.flag_continuing_starts([item(9.8, 30.0)], tr, [{'start_sec': 10.2, 'end_sec': 18.0}])
+    assert not items[0]['needs_review']      # 앵커 화면으로 시작하면 진짜 새 기사
+
+
+# ---------------------------------------------------------------- 광주뉴스를 먼저 찾기
+def test_find_window_before_choosing_anchor():
+    import local_section as ls
+
+    def seg(t, text):
+        return {'start_sec': float(t), 'end_sec': t + 3.0, 'text': text}
+    seoul = [seg(5, '여러분 안녕하십니까'), seg(900, 'SBS 김규리입니다')]
+    local = [seg(1267, '시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다'), seg(1575, 'KBC 이상환입니다')]
+    sports = [seg(2440, 'SBS 배정훈입니다'), seg(2580, 'SBS 이정찬입니다')]
+    tr = seoul + local + sports
+    assert ls.find_window(tr, co.SIGNOFF) == {'start': 1267.0, 'end': 2613.0, 'how': '중간 인사'}
+    assert ls.find_window(tr, co.SIGNOFF, 'all') is None
+    assert ls.find_window(seoul + local, co.SIGNOFF)['end'] is None              # 스포츠 끝인사가 없으면 파일 끝까지
+    early = seoul + local + [seg(1500, 'SBS 홍길동입니다')]
+    assert ls.find_window(early, co.SIGNOFF)['end'] is None                      # 광주뉴스 안에 낀 SBS 끝인사
+    assert ls.find_window(seoul + local[1:] + sports, co.SIGNOFF)['start'] == 903.0
+    assert ls.find_window([seg(1, '시청자 여러분 안녕하십니까')] + local[1:], co.SIGNOFF) is None   # 광주뉴스만 있는 파일
+
+
+def test_candidates_outside_local_news_are_not_judged():
+    import local_section as ls
+    cands = [{'time_sec': t, 'sources': ['face']} for t in (0.0, 900.0, 1268.9, 1275.8, 2333.8, 3065.0)]
+    window = {'start': 1267.5, 'end': 2613.0, 'how': '중간 인사'}
+    assert [c['time_sec'] for c in ls.clip_candidates(cands, window, 4.0)] == [1267.5, 1275.8, 2333.8]
+    assert ls.clip_candidates(cands, None, 4.0) is cands
+    assert ls.clip_candidates(cands, dict(window, how='SBS→KBC 기자 끝인사'), 4.0) is cands
+
+
+# ---------------------------------------------------------------- 광주뉴스 끝: 평일 = 영상뉴스, 주말·휴일 = 바로 광고
+def _end_case():
+    """12-17 온에어 기록 모양: 마지막 KBC 끝인사 1968, 마지막 앵커 2256, 말 끝 2290."""
+    tr = [{'start_sec': 1267.0, 'end_sec': 1272.0, 'text': '시청자 여러분 안녕하십니까'},
+          {'start_sec': 1967.0, 'end_sec': 1968.5, 'text': 'KBC 김현준입니다.'},
+          {'start_sec': 2256.7, 'end_sec': 2290.0, 'text': '광주지역 아파트 매매 가격이 하락했습니다.'}]
+    closing = [{'start_sec': 3065.1, 'end_sec': 3067.7, 'text': 'KBC 8시 뉴스를 마칩니다.'}]
+    anchors = [{'start_sec': t, 'end_sec': t + 9.0} for t in (1270.3, 1971.0, 2256.3, 3064.0)]
+    return tr, closing, anchors
+
+
+def test_weekday_end_is_music_even_inside_an_item():
+    import local_section as ls
+    tr, closing, anchors = _end_case()
+    tr += [{'start_sec': 2318.4, 'end_sec': 2414.0, 'text': '이강인이 도움 2개를 올렸습니다.'},
+           {'start_sec': 2415.2, 'end_sec': 2415.9, 'text': 'SBS 홍석준입니다.'}] + closing
+    speech = [(1267.0, 1487.0), (1500.0, 1968.5), (1971.0, 2290.0), (2318.4, 2416.0)]   # 1487~1500: 기사 속 현장음
+    end, how, sure = ls.find_end(tr, 1267.0, co.SIGNOFF, speech, anchors, day_off=False)
+    assert (end, sure) == (2290.0, True) and '영상뉴스' in how
+    # 예전: 마지막 기사 안에 음악과 스포츠 앞부분이 붙어서 2333.8 까지 갔음
+    items = [_it(1, 1275.8, 1970.0, 'A', ['a']), _it(2, 1970.0, 2333.8, 'B', ['b']), _it(3, 2333.8, 2450.0, 'C', ['c'])]
+    seoul = [{'start_sec': 900.0, 'end_sec': 903.0, 'text': 'SBS 김규리입니다.'}]
+    out, info = uc.pick_section(items, seoul + tr, co.SIGNOFF, 'auto', speech, anchors, broadcast_date='2026-12-17')
+    assert [i['end_sec'] for i in out] == [1970.0, 2290.0] and not out[-1]['needs_review']
+    assert info['end_how'].endswith('목요일')
+
+
+def test_weekend_end_is_where_ads_start():
+    import local_section as ls
+    tr, closing, anchors = _end_case()
+    tr += [{'start_sec': 2292.5, 'end_sec': 2320.0, 'text': '매일의 건강을 지키세요.'}] + closing
+    speech = [(1267.0, 2290.0), (2292.5, 2320.0), (2340.0, 2400.0), (3065.1, 3067.7)]
+    args = (tr, 1267.0, co.SIGNOFF, speech, anchors, [1275.8, 2256.0])
+    assert ls.find_end(*args, breaks=[1500.0, 2292.5], day_off=True) == (2292.5, '광고 시작', True)
+    # 평일이면 영상뉴스(긴 음악)를 먼저 믿고, 그것도 없으면 광고를 쓰되 사람 확인
+    assert ls.find_end(*args, breaks=[2292.5], day_off=False)[0] == 2320.0
+    short = (tr, 1267.0, co.SIGNOFF, [(1267.0, 2290.0), (2292.5, 3067.0)], anchors, [1275.8, 2256.0])
+    assert ls.find_end(*short, breaks=[2292.5], day_off=False) == (2292.5, '광고 시작', False)
+    assert ls.find_end(*short, day_off=True) == (3065.1, '방송 끝인사', False)
+    assert ls.find_window(tr, co.SIGNOFF)['end'] == 3065.1        # 스포츠가 없으면 끝인사까지만 봄
+
+
+def test_day_kind():
+    import local_section as ls
+    assert ls.day_kind('2026-12-17') == (False, '목요일')
+    assert ls.day_kind('2026-12-19') == (True, '토요일')
+    assert ls.day_kind('2026-12-25') == (True, '금요일·휴일')
+    assert ls.day_kind('2027-02-08') == (False, '월요일')
+    assert ls.day_kind('2027-02-08', ['2027-02-08'])[0]
+    assert ls.day_kind(None) == (None, '')
