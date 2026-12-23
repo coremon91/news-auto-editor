@@ -589,8 +589,10 @@ def ensure_face_models(config):
         urllib.request.urlretrieve(url, str(path))
 
 
-def step_faces(config, root, video, out):
+def step_faces(config, root, video, out, window=None):
+    """window(광주뉴스 범위)가 있으면 그 안에 나온 얼굴만 봅니다 (서울 뉴스 손님·앵커가 뽑히지 않게)."""
     import anchor_faces as af
+    import local_section as ls
 
     npz = root / 'faces' / f'{video["video_id"]}.npz'
     if not npz.exists():
@@ -602,13 +604,19 @@ def step_faces(config, root, video, out):
         )
     with np.load(npz) as z:
         faces = {k: z[k] for k in z.files}
+    if window:
+        keep = np.array([ls.inside(t, window) for t in faces['time_sec']], dtype=bool)
+        if keep.any():
+            faces = {k: v[keep] if np.ndim(v) and len(v) == len(keep) else v for k, v in faces.items()}
     anchors_path = out / 'anchors.json'
     per_video = int(config['faces'].get('anchors_per_broadcast', ANCHORS_PER_BROADCAST))
     recomputed = False
     if anchors_path.exists():
         saved = pg.read_json(anchors_path)
-        if saved.get('anchors_per_broadcast') != per_video or saved.get('pick') != ANCHOR_PICK:
-            # made by an older version (2 anchors per video, or most faces wins): redo it, and the cuts that used it
+        if saved.get('anchors_per_broadcast') != per_video or saved.get('pick') != ANCHOR_PICK \
+                or saved.get('section') != window:
+            # made by an older version (2 anchors per video, or most faces wins) or for another
+            # section: redo it, and the cuts that used it
             for old in out.glob('anchor_*.jpg'):
                 old.unlink()
             anchors_path.unlink()
@@ -645,6 +653,7 @@ def step_faces(config, root, video, out):
                 'scope': video['video_id'],
                 'anchors_per_broadcast': per_video,
                 'pick': ANCHOR_PICK,
+                'section': window,
                 'anchors': anchors,
             },
         )
@@ -1087,7 +1096,7 @@ def write_csv(path, rows):
 
 
 def prepare_broadcast(args, total=7):
-    """1~5단계: 방송 고르기, 내려받기, 앵커 얼굴, 얼굴 자르기 후보, 자막. 내용 이해 단계(understand_cut.py)도 씁니다."""
+    """1~5단계: 방송 고르기, 내려받기, 자막 (+ 광주뉴스 범위), 앵커 얼굴, 얼굴 자르기 후보. 내용 이해 단계(understand_cut.py)도 씁니다."""
     config = pg.load_config(args.config if Path(args.config).exists() else None)
     root = pg.data_root(config)
     say(f'[1/{total}] 방송 고르기 (자료 폴더: {root})')
@@ -1120,10 +1129,20 @@ def prepare_broadcast(args, total=7):
     if not video.get('local_media'):
         raise SystemExit('[실패] 방송 영상을 받지 못했습니다. 위의 yt-dlp 오류를 보세요.')
 
-    say(f'[3/{total}] 앵커 얼굴 찾기')
-    faces, anchors, label_of, recomputed = step_faces(config, root, video, out)
+    say(f'[3/{total}] 자막(STT) 준비')
+    tr = step_transcript(config, video, out, args.stt, args.whisper_model)
+    say(f'  자막: {tr["source"]} ({len(tr["segments"])}줄)')
 
-    say(f'[4/{total}] 앵커 얼굴로 자르기 후보 만들기')
+    import local_section as ls
+    window = ls.find_window(tr['segments'], SIGNOFF, getattr(args, 'section', 'all'))
+    if window:
+        end = fmt_time(window['end']) if window['end'] is not None else '파일 끝'
+        say(f'  광주뉴스를 먼저 찾았습니다: {fmt_time(window["start"])} ({window["how"]}) ~ {end}. 이 안에서만 앵커를 고릅니다.')
+
+    say(f'[4/{total}] 앵커 얼굴 찾기')
+    faces, anchors, label_of, recomputed = step_faces(config, root, video, out, window)
+
+    say(f'[5/{total}] 앵커 얼굴로 자르기 후보 만들기')
     import segment_broadcast as sb
 
     seg_path = out / 'segments_faces.json'
@@ -1135,13 +1154,10 @@ def prepare_broadcast(args, total=7):
         seg_doc, _ = sb.segment_broadcast(config, video, faces, anchors, label_of)
         if seg_doc is None:
             raise SystemExit('[실패] 앵커 화면을 찾지 못했습니다. anchor_A.jpg를 확인해 주세요.')
+        seg_doc['section'] = window
         save(seg_path, seg_doc)
     segments = seg_doc['segments']
     say(f'  후보 기사 {len(segments)}개')
-
-    say(f'[5/{total}] 자막(STT) 준비')
-    tr = step_transcript(config, video, out, args.stt, args.whisper_model)
-    say(f'  자막: {tr["source"]} ({len(tr["segments"])}줄)')
 
     return config, root, catalog, video, out, seg_doc, tr
 

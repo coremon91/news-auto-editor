@@ -38,8 +38,10 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import local_section as ls
 import numpy as np
 import pg_common as pg
+from local_section import LOCAL_GREETING, OTHER_SIGNOFF
 
 HERE = Path(__file__).resolve().parent
 REMOTE = HERE.parent / 'remote_llm'
@@ -881,8 +883,6 @@ def merge_short_items(items, transcript, signoff_re, min_sec=15.0):
 # KBC 8뉴스 온에어 1시간 파일 = ① 서울(SBS) 뉴스 → ② 광주(KBC) 뉴스 → ③ 스포츠 (+ 광고·날씨).
 # 12-17 주인: 필요한 건 ②만. 시작 = 중간에 KBC 타이틀이 들어가고 "시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다",
 # 끝 = 말 없이 노래만 나오는 '영상뉴스' 바로 앞 (ONAIR1080PGM_20261216_2000: 23:58 인사, 38:30 영상뉴스 17초).
-LOCAL_GREETING = re.compile(r'여러분[\s,.]*안녕하(?:십니까|세요)')
-OTHER_SIGNOFF = re.compile(r'(?:SBS|sbs|에스비에스)\s*(?:뉴스\s*)?([가-힣]{2,4})\s*(?:기자\s*)?입니다')
 
 
 def greeting_span_keeps_intro(spans, decisions, views, min_chars=15):
@@ -923,15 +923,9 @@ def find_local_start(items, transcript, signoff_re, min_start=180.0):
     1) 방송 중간의 "여러분 안녕하십니까" (앞에 KBC 기자 끝인사가 없어야 함 = 앞부분은 서울 뉴스)
     2) 없으면: SBS 기자 끝인사만 나오다가 처음 KBC 기자 끝인사가 나온 기사의 시작."""
     segs = sorted(transcript, key=lambda x: x['start_sec'])
-    for seg in segs:
-        if seg['start_sec'] < min_start or 'SBS' in seg['text'].upper():
-            continue
-        m = LOCAL_GREETING.search(seg['text'])
-        if m and m.start() <= 15:
-            before = ' '.join(x['text'] for x in segs if x['end_sec'] <= seg['start_sec'] + 0.5)
-            if not signoff_re.search(before):
-                return seg['start_sec'], '중간 인사'
-            break
+    start = ls.local_greeting_start(segs, signoff_re, min_start)
+    if start is not None:
+        return start, ls.GREETING_HOW
     seen_other = False
     for it in items:
         text = item_text(it, segs)
@@ -1467,7 +1461,13 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
             + ', '.join(f'{fmt_time(a)}~{fmt_time(b)}' for a, b in heard[:5]))
     anchors = seg_doc.get('anchor_intervals', [])
     cands = gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, co.SIGNOFF, speech)
-    spans = make_spans(cands, duration, anchors, fillers, no_talk)
+    window = seg_doc.get('section')
+    kept = ls.clip_candidates(cands, window, params['merge_candidates_sec'])
+    end = duration
+    if kept is not cands:
+        say(f'  광주뉴스 밖의 후보 {len(cands) - len(kept) + 1}곳은 보지 않습니다.')
+        cands, end = kept, min(duration, window['end'] or duration)
+    spans = make_spans(cands, end, anchors, fillers, no_talk)
     say(f'  후보 {len(spans)}곳 (얼굴 후보 {len(seg_doc.get("segments", []))}곳 + 무음·끝인사·필러), '
         f'알려진 필러 {len(fillers)}번, 말 없는 구간 {len(no_talk)}곳')
 

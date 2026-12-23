@@ -236,7 +236,7 @@ class CutFileTest(unittest.TestCase):
             self.assertTrue(re.match(r'^up_[0-9a-f]{12}$', vid))
 
     def test_prepare_broadcast_uses_uploaded_file(self):
-        """understand_cut 이 쓰는 prepare_broadcast 가 재생목록 없이 올린 파일로 3단계까지 가는지."""
+        """understand_cut 이 쓰는 prepare_broadcast 가 재생목록 없이 올린 파일로 앵커 얼굴 단계까지 가는지."""
         import cut_one_broadcast as co
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / 'config.json'
@@ -246,14 +246,16 @@ class CutFileTest(unittest.TestCase):
             video = cut_file.video_entry('up_abc123abc123', media, '방송', '8news', '2026-12-13')
             seen = {}
 
-            def stop_at_faces(config, root, v, out):
+            def stop_at_faces(config, root, v, out, window=None):
                 seen['video'], seen['out'] = v, out
                 raise RuntimeError('stop')
             with mock.patch.object(co, 'step_catalog', co.step_catalog), \
                     mock.patch.object(co, 'step_download', co.step_download), \
+                    mock.patch.object(co, 'step_transcript', return_value={'source': 'none', 'segments': []}), \
                     mock.patch.object(co, 'step_faces', stop_at_faces):
                 cut_file.install_single_video(co, video)
-                args = argparse.Namespace(config=str(cfg), program='8news', video='up_abc123abc123')
+                args = argparse.Namespace(config=str(cfg), program='8news', video='up_abc123abc123',
+                                          stt='whisper', whisper_model='small')
                 with self.assertRaises(RuntimeError):
                     co.prepare_broadcast(args, total=12)
             self.assertEqual(seen['video']['local_media'], str(media))

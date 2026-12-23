@@ -403,3 +403,25 @@ def test_anchor_is_the_face_that_keeps_coming_back_to_the_same_seat():
     assert co.pick_anchor_clusters(labels, 1, times=times, boxes=boxes)[0] == [1]
     only_guest = labels == 0                                # 돌아온 사람이 없으면 예전처럼 많이 나온 얼굴
     assert co.pick_anchor_clusters(labels[only_guest], 1, times=times[only_guest], boxes=boxes[only_guest])[0] == [0]
+
+
+def test_step_faces_looks_only_inside_local_news(tmp_path):
+    import pg_common as pg
+    guest, anchor = np.eye(128, dtype=np.float32)[0], np.eye(128, dtype=np.float32)[1]
+    times = np.array([float(t) for t in range(100, 300)] + [float(t) for t in range(1270, 1300)])
+    emb = np.array([guest] * 200 + [anchor] * 30)
+    (tmp_path / 'faces').mkdir()
+    np.savez(tmp_path / 'faces' / 'v.npz', time_sec=times, embedding=emb, score=np.ones(230),
+             bbox=np.tile([0.2, 0.1, 0.09, 0.2], (230, 1)), crop=np.zeros((230, 112, 112, 3), np.uint8),
+             fps=np.array(30.0), sample_sec=np.array(1.0), frames_read=np.array(108000))
+    config = pg.load_config(None)
+    window = {'start': 1267.5, 'end': 2600.0, 'how': '중간 인사'}
+    import anchor_faces as af
+    from unittest import mock
+    with mock.patch.object(af, 'contact_sheet'):
+        whole = co.step_faces(config, tmp_path, {'video_id': 'v'}, tmp_path)
+        assert whole[1][0]['centroid'][0] == 1.0          # 손님 (한 번씩만 나와서 많이 나온 얼굴)
+        local = co.step_faces(config, tmp_path, {'video_id': 'v'}, tmp_path, window)
+        assert local[1][0]['centroid'][1] == 1.0 and local[3]   # 범위가 바뀌면 저장된 앵커를 다시 고름
+        assert min(local[0]['time_sec']) == 1270.0
+        assert not co.step_faces(config, tmp_path, {'video_id': 'v'}, tmp_path, window)[3]

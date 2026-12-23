@@ -912,3 +912,31 @@ def test_item_starting_with_a_continuing_word_is_flagged():
     assert [i['needs_review'] for i in items] == [True, False]
     items = uc.flag_continuing_starts([item(9.8, 30.0)], tr, [{'start_sec': 10.2, 'end_sec': 18.0}])
     assert not items[0]['needs_review']      # 앵커 화면으로 시작하면 진짜 새 기사
+
+
+# ---------------------------------------------------------------- 광주뉴스를 먼저 찾기
+def test_find_window_before_choosing_anchor():
+    import local_section as ls
+
+    def seg(t, text):
+        return {'start_sec': float(t), 'end_sec': t + 3.0, 'text': text}
+    seoul = [seg(5, '여러분 안녕하십니까'), seg(900, 'SBS 김규리입니다')]
+    local = [seg(1267, '시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다'), seg(1575, 'KBC 이상환입니다')]
+    sports = [seg(2440, 'SBS 배정훈입니다'), seg(2580, 'SBS 이정찬입니다')]
+    tr = seoul + local + sports
+    assert ls.find_window(tr, co.SIGNOFF) == {'start': 1267.0, 'end': 2613.0, 'how': '중간 인사'}
+    assert ls.find_window(tr, co.SIGNOFF, 'all') is None
+    assert ls.find_window(seoul + local, co.SIGNOFF)['end'] is None              # 스포츠 끝인사가 없으면 파일 끝까지
+    early = seoul + local + [seg(1500, 'SBS 홍길동입니다')]
+    assert ls.find_window(early, co.SIGNOFF)['end'] is None                      # 광주뉴스 안에 낀 SBS 끝인사
+    assert ls.find_window(seoul + local[1:] + sports, co.SIGNOFF)['start'] == 903.0
+    assert ls.find_window([seg(1, '시청자 여러분 안녕하십니까')] + local[1:], co.SIGNOFF) is None   # 광주뉴스만 있는 파일
+
+
+def test_candidates_outside_local_news_are_not_judged():
+    import local_section as ls
+    cands = [{'time_sec': t, 'sources': ['face']} for t in (0.0, 900.0, 1268.9, 1275.8, 2333.8, 3065.0)]
+    window = {'start': 1267.5, 'end': 2613.0, 'how': '중간 인사'}
+    assert [c['time_sec'] for c in ls.clip_candidates(cands, window, 4.0)] == [1267.5, 1275.8, 2333.8]
+    assert ls.clip_candidates(cands, None, 4.0) is cands
+    assert ls.clip_candidates(cands, dict(window, how='SBS→KBC 기자 끝인사'), 4.0) is cands
