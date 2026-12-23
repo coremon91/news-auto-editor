@@ -77,6 +77,7 @@ DEFAULTS = {
     'span_view_sec': 45.0,        # 판단할 구간 안에서 볼 길이 (앞부분)
     'span_tail_sec': 12.0,        # 긴 구간이면 끝부분도 이만큼 같이 봄
     'few_shot': 4,                # 같이 보여 줄 과거 사례 수
+    'holidays': [],               # 설·추석·대체공휴일 날짜 ["2027-02-08", ...] (주말과 날짜가 같은 공휴일은 자동)
     'review_below': 0.6,          # 확신이 이보다 낮으면 사람 확인
     'filler_hash_bits': 10,       # 필러 지문 1장당 다른 점 허용 (64점 중)
     'filler_min_sec': 3,
@@ -882,7 +883,7 @@ def merge_short_items(items, transcript, signoff_re, min_sec=15.0):
 # ================================================================ 3-3. 온에어 전체 파일: 광주뉴스(2부)만 고르기
 # KBC 8뉴스 온에어 1시간 파일 = ① 서울(SBS) 뉴스 → ② 광주(KBC) 뉴스 → ③ 스포츠 (+ 광고·날씨).
 # 12-17 주인: 필요한 건 ②만. 시작 = 중간에 KBC 타이틀이 들어가고 "시청자 여러분 안녕하십니까 KBC 8시 뉴스 시작합니다",
-# 끝 = 말 없이 노래만 나오는 '영상뉴스' 바로 앞 (ONAIR1080PGM_20261216_2000: 23:58 인사, 38:30 영상뉴스 17초).
+# 끝 = 평일은 말 없이 노래만 나오는 '영상뉴스' 바로 앞, 주말·휴일은 영상뉴스가 없어서 광고 바로 앞 (12-23 주인) (ONAIR1080PGM_20261216_2000: 23:58 인사, 38:30 영상뉴스 17초).
 
 
 def greeting_span_keeps_intro(spans, decisions, views, min_chars=15):
@@ -938,24 +939,8 @@ def find_local_start(items, transcript, signoff_re, min_start=180.0):
     return None, ''
 
 
-def find_local_end(items, transcript, music_sec=12.0, talk_sec=1.5):
-    """광주뉴스 끝 = 광주 기사 다음에 오는, 말 없이 음악만 music_sec(12초) 넘게 나오는 틈(영상뉴스) 바로 앞.
-    없으면 SBS 기자 끝인사가 다시 나오는 기사(스포츠) 앞. 그것도 없으면 None."""
-    segs = sorted(transcript, key=lambda x: x['start_sec'])
-    for a, b in zip(items, items[1:]):
-        gap = b['start_sec'] - a['end_sec']
-        if gap < music_sec:
-            continue
-        talk = sum(max(0.0, min(x['end_sec'], b['start_sec']) - max(x['start_sec'], a['end_sec'])) for x in segs)
-        if talk < talk_sec:
-            return a['end_sec'], f'말 없는 음악 {gap:.0f}초 (영상뉴스)'
-    for it in items[1:]:
-        if OTHER_SIGNOFF.search(item_text(it, segs)):
-            return it['start_sec'], 'SBS 기자 끝인사 (스포츠)'
-    return None, ''
-
-
-def pick_section(items, transcript, signoff_re, mode='auto', music_sec=12.0):
+def pick_section(items, transcript, signoff_re, mode='auto', speech=None, anchors=(), breaks=(),
+                 broadcast_date=None, holidays=()):
     """mode: all = 전부, local = 광주뉴스만 (못 찾으면 전부 + 경고), auto = 온에어 전체 파일로 보이면 광주뉴스만.
     돌려줌: (기사 목록, 정보 dict 또는 None)."""
     if mode == 'all' or not items:
@@ -972,16 +957,20 @@ def pick_section(items, transcript, signoff_re, mode='auto', music_sec=12.0):
         if it['start_sec'] < start:
             it = dict(it, start_sec=round(start, 3), notes=it['notes'] + ['광주뉴스 시작 앞 뺌'])
         kept.append(it)
-    end, how_e = find_local_end(kept, transcript, music_sec)
+    day_off, day = ls.day_kind(broadcast_date, holidays)
+    end, how_e, sure = ls.find_end(transcript, start, signoff_re, speech, anchors, [it['start_sec'] for it in kept],
+                                   breaks, day_off)
     if end is None:
-        say('  주의: 광주뉴스 끝(영상뉴스)을 찾지 못해서 시작부터 끝까지 남깁니다. 마지막 기사를 확인해 주세요.')
-        if kept:
-            kept[-1] = dict(kept[-1], needs_review=True, notes=kept[-1]['notes'] + ['광주뉴스 끝을 못 찾음 (확인)'])
+        say('  주의: 광주뉴스 끝을 찾지 못해서 시작부터 끝까지 남깁니다. 마지막 기사를 확인해 주세요.')
     else:
-        kept = [it for it in kept if it['start_sec'] < end - 0.5]
+        # 끝이 기사 한가운데면 (마지막 기사에 영상뉴스·광고·스포츠가 붙음) 그 기사를 끝에서 자름
+        kept = [dict(it, end_sec=min(it['end_sec'], end)) for it in kept if it['start_sec'] < end - 0.5]
+    if kept and not sure:
+        note = '광주뉴스 끝을 못 찾음 (확인)' if end is None else '광주뉴스 끝이 확실하지 않음 (확인)'
+        kept[-1] = dict(kept[-1], needs_review=True, notes=kept[-1]['notes'] + [note])
     for n, it in enumerate(kept, 1):
         it['item_no'] = n
-    info = {'start': start, 'start_how': how_s, 'end': end, 'end_how': how_e or '못 찾음',
+    info = {'start': start, 'start_how': how_s, 'end': end, 'end_how': (how_e or '못 찾음') + (f', {day}' if day else ''),
             'dropped': len(items) - len(kept)}
     say(f'  광주뉴스만: {fmt_time(start)} ({how_s}) ~ {fmt_time(end) if end is not None else "끝"} '
         f'({how_e or "끝을 못 찾음"}). 기사 {len(kept)}개 남기고 {info["dropped"]}개 뺌 (서울 뉴스·스포츠·날씨·광고)')
@@ -1491,7 +1480,7 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
     say(f'  {len(rows)}줄: {out / "timeline.txt"}')
 
     return {'spans': spans, 'rows': rows, 'fillers': fillers, 'vision': vision_label, 'silences': silences,
-            'transcript': transcript}
+            'transcript': transcript, 'speech': speech}
 
 
 def cmd_run(args):
@@ -1528,7 +1517,11 @@ def cmd_run(args):
     items = drop_opening(items, transcript, seg_doc.get('anchor_intervals', []))
     items = merge_short_items(items, transcript, co.SIGNOFF)
     items = merge_same_topic(items, transcript, co.SIGNOFF)
-    items, section = pick_section(items, transcript, co.SIGNOFF, getattr(args, 'section', 'auto'))
+    items, section = pick_section(items, transcript, co.SIGNOFF, getattr(args, 'section', 'auto'),
+                                  tl['speech'], seg_doc.get('anchor_intervals', []),
+                                  breaks=[s['start_sec'] for s, d in zip(spans, decisions)
+                                          if d.get('decision') in ('skip', 'filler')],
+                                  broadcast_date=video.get('broadcast_date'), holidays=params['holidays'])
     items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript,
                       anchors=seg_doc.get('anchor_intervals', []))
     items = flag_continuing_starts(items, transcript, seg_doc.get('anchor_intervals', []))
