@@ -128,6 +128,58 @@ def vad_speech(config, video, out, duration):
     return speech, 'silero'
 
 
+def read_audio(config, video, lo, hi):
+    """[lo, hi] 초의 소리 (16 kHz, 한 줄). 못 읽으면 빈 배열."""
+    offset = pg.probe_start_offset(video['local_media'], config['tools']['ffprobe'])
+    cmd = [pg.find_tool(config['tools']['ffmpeg']), '-nostdin', '-v', 'error', '-ss', f'{max(0.0, lo - offset):.3f}',
+           '-t', f'{hi - lo:.3f}', '-i', str(video['local_media']), '-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', '-']
+    try:
+        out = subprocess.run(cmd, capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return np.zeros(0, dtype=np.float32)
+    return np.frombuffer(out, dtype=np.float32)
+
+
+def loudness_db(audio, rate=16000, step=0.05):
+    """0.05초씩 잰 소리 크기의 위쪽 값(75%). 말 사이 짧은 쉼에 끌려 내려가지 않게."""
+    n = int(rate * step)
+    parts = np.asarray(audio[:len(audio) // n * n], dtype=np.float64).reshape(-1, n)
+    if not len(parts):
+        return None
+    return float(np.percentile(20 * np.log10(np.sqrt((parts ** 2).mean(axis=1)) + 1e-6), 75))
+
+
+FAINT_DB = 10.0       # 둘레 말소리보다 이만큼 작으면 잡음으로 봄
+FAINT_MAX_SEC = 1.5
+
+
+def drop_faint_noise(t, speech, transcript, read, near=3.0, around=8.0):
+    """경계 t 근처에서 말이 아닌 짧은 잡음(숨소리, 마이크 켜지는 소리)을 말소리 목록에서 뺍니다.
+    짧고, 겹치는 자막이 없고, 둘레 말소리보다 훨씬 작을 때만. read(lo, hi) -> 16 kHz 소리.
+    예: up_a52806228fbb 26:17 기자 끝인사(~1577.0) 뒤 잡음(1577.2~1578.0)을 VAD 가 말로 봐서 틈이 0.2초로 쪼개짐
+    -> 앵커로 바뀌는 화면(1577.6)이 틈 밖이라 앞 기사 화면 0.5초가 다음 클립 처음에 들어감."""
+    if not speech:
+        return speech
+    talk = [(w[0], w[1]) for s in transcript for w in (s.get('words') or [(s['start_sec'], s['end_sec'])])]
+    doubt = [(a, b) for a, b in speech if b - a <= FAINT_MAX_SEC and b > t - near and a < t + near
+             and sum(max(0.0, min(b, y) - max(a, x)) for x, y in talk) <= 0.15]
+    if not doubt:
+        return speech
+    lo, hi = max(0.0, t - around), t + around
+    audio = read(lo, hi)
+
+    def level(a, b):
+        return loudness_db(audio[int(max(0.0, a - lo) * 16000):int(max(0.0, b - lo) * 16000)])
+
+    voices = [level(a, b) for a, b in speech if (a, b) not in doubt and b > lo and a < hi]
+    voices = [v for v in voices if v is not None]
+    if not voices:
+        return speech
+    voice = float(np.median(voices))
+    faint = {(a, b) for a, b in doubt if (level(a, b) or 0.0) <= voice - FAINT_DB}
+    return [x for x in speech if x not in faint]
+
+
 def find_gap(t, speech, max_dist=3.0, min_gap=0.08):
     """t 근처에서 "말과 말 사이 틈" (A, B). A = 앞 말이 끝난 시각, B = 다음 말이 시작한 시각.
     t가 틈 안이면 그 틈. 아니면 가까운 틈 (길이가 긴 틈을 조금 더 믿음). 3초 안에 없으면 None."""

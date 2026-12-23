@@ -385,3 +385,21 @@ def test_load_audio_16k_with_real_ffmpeg(tmp_path):
     assert 0.1 < float(abs(audio).max()) <= 1.0
     with pytest.raises(SystemExit):
         co.load_audio_16k(tmp_path / 'missing.mp4')
+
+
+def test_anchor_is_the_face_that_keeps_coming_back_to_the_same_seat():
+    # up_a52806228fbb: 인터뷰 손님이 한 번 길게(200장) 나와서 앵커(여러 번, 186장) 대신 뽑혔음
+    guest = np.arange(864, 1064)
+    anchor = np.concatenate([np.arange(t, t + 9) for t in range(1270, 2270, 100)])
+    mayor = np.concatenate([np.arange(t, t + 6) for t in range(1300, 2300, 100)])
+    times = np.concatenate([guest, anchor, mayor]).astype(float)
+    labels = np.array([0] * len(guest) + [1] * len(anchor) + [2] * len(mayor))
+    boxes = np.zeros((len(times), 4))
+    boxes[:, 2] = 0.09
+    boxes[labels == 0, 0] = 0.30
+    boxes[labels == 1, 0] = 0.22
+    boxes[labels == 2, 0] = np.repeat(np.linspace(0.05, 0.85, 10), 6)   # 나올 때마다 다른 자리
+    assert co.pick_anchor_clusters(labels, 1)[0] == [0]
+    assert co.pick_anchor_clusters(labels, 1, times=times, boxes=boxes)[0] == [1]
+    only_guest = labels == 0                                # 돌아온 사람이 없으면 예전처럼 많이 나온 얼굴
+    assert co.pick_anchor_clusters(labels[only_guest], 1, times=times[only_guest], boxes=boxes[only_guest])[0] == [0]

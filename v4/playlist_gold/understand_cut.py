@@ -63,6 +63,7 @@ EXCEPTION_KO = {
 }
 DEFAULTS = {
     'pause_candidate_sec': 1.2,   # 이만큼 긴 무음 끝 = 자르기 후보
+    'speech_gap_candidate_sec': 2.0,  # 말소리(VAD) 틈이 이만큼 길어도 후보 (너무 짧게 잡으면 LLM 호출이 늘어남)
     'merge_candidates_sec': 4.0,  # 이보다 가까운 후보는 하나로
     'no_talk_min_sec': 6.0,       # 소리는 나는데 말이 이만큼 없으면 "말 없음(음악/화면)"
     'vision_around_sec': 6.0,     # 화면 설명: 자르기 후보 앞뒤 이만큼만 (방송 전체를 3초마다 하지 않음)
@@ -268,7 +269,7 @@ def next_onset(silences, t, limit=3.0):
     return round(t, 3)
 
 
-def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, signoff_re):
+def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, signoff_re, speech=None):
     """자를 수 있는 자리 후보를 넉넉하게. [{time_sec, sources}] (가까운 것은 하나로 합침)."""
     raw = [(0.0, 'start')]
     for s in seg_doc.get('segments', []):
@@ -277,6 +278,11 @@ def gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration,
         raw.append((seg_doc['closing']['start_sec'], 'face_closing'))
     for a, b in silences:
         if b - a >= params['pause_candidate_sec'] and 0 < b < duration and not mid_sentence(b, transcript):
+            raw.append((round(b, 3), 'pause'))
+    # 소리 크기 무음은 작은 잡음에 잘게 끊겨 놓칠 수 있음 -> 말소리(Silero VAD) 틈도 봄
+    # (up_a52806228fbb 27:05: 말 틈은 2.4초인데 무음은 가장 긴 게 0.6초라 새 기사 자리가 후보에 없었음)
+    for (_, a), (b, _) in zip(speech or (), (speech or ())[1:]):
+        if b - a >= params['speech_gap_candidate_sec'] and 0 < b < duration and not mid_sentence(b, transcript):
             raw.append((round(b, 3), 'pause'))
     for s in transcript:
         if signoff_re.search(s['text']):
@@ -1036,6 +1042,25 @@ def boundary_times(items, duration):
                    if 0 < t < duration - 0.01})
 
 
+CONTINUES = re.compile(r'^\s*(?:또|또한|이어|이와\s*함께|이에\s*대해|이에\s*따라|특히|하지만|그러나|반면)(?=[\s,])')
+
+
+def flag_continuing_starts(items, transcript, anchors, near_sec=3.0):
+    """앵커 얼굴도 없이 "또 …", "하지만 …"처럼 앞말을 잇는 말로 시작하는 기사는 잘못 자른 것일 수 있음 -> ★확인.
+    LLM 확신이 0.95 여도 틀린 적이 있음 (up_a52806228fbb 4번 기사 "또 농협중앙회, …")."""
+    segs = sorted(transcript, key=lambda x: x['start_sec'])
+    for it in items:
+        first = next((x for x in segs if x['start_sec'] >= it['start_sec'] - 0.5), None)
+        if first is None or first['start_sec'] >= it['end_sec'] or not CONTINUES.search(first['text']):
+            continue
+        if any(a['start_sec'] - near_sec <= it['start_sec'] <= a['end_sec'] for a in anchors):
+            continue
+        it['needs_review'] = True
+        it['notes'].append('앞말을 잇는 말로 시작 (앞 기사와 이어지는지 확인)')
+        say(f'  {it["item_no"]}번 기사가 "{first["text"][:20]}"로 시작해요. 앞 기사와 이어질 수 있어서 ★확인으로 남깁니다.')
+    return items
+
+
 def boundary_hints(t, anchors, greeted=()):
     """경계 t 근처(3초)에서 앵커 얼굴이 나타난 시각들. 방송 시작 인사를 뺀 자리(greeted)면 t 뒤쪽만."""
     hints = [a['start_sec'] for a in anchors if abs(a['start_sec'] - t) <= 3.0]
@@ -1081,7 +1106,8 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=(), an
     moved, how, counts = {}, {}, {}
     for t in boundary_times(items, duration):
         hints = boundary_hints(t, anchors, greeted)
-        cut, kind, _ = bt.choose_cut(t, speech, shot_find, hints=hints)
+        near = bt.drop_faint_noise(t, speech, transcript, lambda lo, hi: bt.read_audio(config, video, lo, hi))
+        cut, kind, _ = bt.choose_cut(t, near, shot_find, hints=hints)
         moved[t], how[t] = cut, kind
         counts[kind] = counts.get(kind, 0) + 1
     say(f'  경계 {len(moved)}곳 ({"Silero VAD" if method == "silero" else "소리 크기"} + '
@@ -1440,7 +1466,7 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
         say(f'  자막은 없지만 사람 말소리가 있는 곳 {len(heard)}곳 (음악만 나오는 필러로 보지 않음): '
             + ', '.join(f'{fmt_time(a)}~{fmt_time(b)}' for a, b in heard[:5]))
     anchors = seg_doc.get('anchor_intervals', [])
-    cands = gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, co.SIGNOFF)
+    cands = gather_candidates(seg_doc, silences, transcript, fillers, no_talk, duration, params, co.SIGNOFF, speech)
     spans = make_spans(cands, duration, anchors, fillers, no_talk)
     say(f'  후보 {len(spans)}곳 (얼굴 후보 {len(seg_doc.get("segments", []))}곳 + 무음·끝인사·필러), '
         f'알려진 필러 {len(fillers)}번, 말 없는 구간 {len(no_talk)}곳')
@@ -1505,6 +1531,7 @@ def cmd_run(args):
     items, section = pick_section(items, transcript, co.SIGNOFF, getattr(args, 'section', 'auto'))
     items = cut_items(config, video, items, out_b, tl['silences'], duration or spans[-1]['end_sec'], transcript,
                       anchors=seg_doc.get('anchor_intervals', []))
+    items = flag_continuing_starts(items, transcript, seg_doc.get('anchor_intervals', []))
     pg.write_json(out / 'items.json', {'schema_version': SCHEMA, 'asset_id': video['video_id'],
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
                                        'llm': llm_label, 'vision': vision_label, 'items': items})

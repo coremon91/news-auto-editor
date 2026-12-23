@@ -857,3 +857,58 @@ def test_greeting_cut_not_pulled_back_to_anchor():
     anchors = [{'start_sec': 30.03, 'end_sec': 60.0}, {'start_sec': 34.5, 'end_sec': 50.0}]
     assert uc.boundary_hints(33.0, anchors) == [30.03, 34.5]
     assert uc.boundary_hints(33.0, anchors, {33.0}) == [34.5]
+
+
+# ---------------------------------------------------------------- up_a52806228fbb (12-17 온에어) 3번 기사
+def tone(parts, rate=16000):
+    """[(길이 초, 소리 크기)] -> 소리."""
+    return np.concatenate([np.full(int(sec * rate), level, dtype=np.float32) for sec, level in parts])
+
+
+def test_faint_noise_after_signoff_does_not_split_the_gap():
+    import boundary_tools as bt
+    speech = [(1574.7, 1577.0), (1577.2, 1578.0), (1578.8, 1581.4)]
+    tr = [{'start_sec': 1575.38, 'end_sec': 1576.76, 'text': 'KBC 이상환입니다.'},
+          {'start_sec': 1578.12, 'end_sec': 1581.88, 'text': '민형배 전남광주 통합특별시장의 정부'}]
+
+    def shot(lo, hi):                     # 앵커로 바뀌는 화면 1577.6
+        return (1577.6, 0.9) if lo <= 1577.6 <= hi else None
+
+    def sound(noise):
+        return lambda lo, hi: tone([(1574.7 - lo, 0.001), (2.3, 0.05), (0.2, 0.001), (0.8, noise), (0.8, 0.001),
+                                    (2.6, 0.05), (hi - 1581.4, 0.001)])
+
+    assert bt.choose_cut(1577.01, speech, shot)[:2] == (1577.1, '틈 가운데')      # 예전: 앞 기사 화면이 0.5초 남음
+    near = bt.drop_faint_noise(1577.01, speech, tr, sound(0.007))
+    assert near == [(1574.7, 1577.0), (1578.8, 1581.4)]
+    assert bt.choose_cut(1577.01, near, shot)[:2] == (1577.6, '틈 안 화면 전환')
+    # 크게 들리는 말(자막이 놓친 말), 자막이 있는 작은 말, 소리를 못 읽은 때는 그대로
+    assert bt.drop_faint_noise(1577.01, speech, tr, sound(0.04)) == speech
+    said = tr + [{'start_sec': 1577.2, 'end_sec': 1578.0, 'text': '네'}]
+    assert bt.drop_faint_noise(1577.01, speech, said, sound(0.007)) == speech
+    assert bt.drop_faint_noise(1577.01, speech, tr, lambda lo, hi: np.zeros(0)) == speech
+
+
+def test_long_speech_gap_is_a_candidate_even_when_silence_is_broken_up():
+    speech = [(1622.1, 1625.3), (1627.7, 1629.9), (1630.2, 1632.9)]
+    silences = [(1625.25, 1625.56), (1625.73, 1626.36), (1626.86, 1627.3)]
+    tr = [{'start_sec': 1607.3, 'end_sec': 1625.06, 'text': '또 농협중앙회, 수협중앙회 등'},
+          {'start_sec': 1627.4, 'end_sec': 1633.98, 'text': '올겨울 포근한 날씨가 이어지면서'}]
+
+    def times(**kw):
+        cands = uc.gather_candidates({'segments': []}, silences, tr, [], [], 1700.0, P, co.SIGNOFF, **kw)
+        return [c['time_sec'] for c in cands]
+
+    assert times() == [0.0]
+    assert times(speech=speech) == [0.0, 1627.4]
+
+
+def test_item_starting_with_a_continuing_word_is_flagged():
+    def item(start, end):
+        return {'item_no': 1, 'start_sec': start, 'end_sec': end, 'needs_review': False, 'notes': []}
+    tr = [{'start_sec': 10.0, 'end_sec': 20.0, 'text': '또 농협중앙회, 수협중앙회 등'},
+          {'start_sec': 40.0, 'end_sec': 50.0, 'text': '또래 상담 학생들이 늘고 있습니다'}]
+    items = uc.flag_continuing_starts([item(9.8, 30.0), item(39.8, 60.0)], tr, [])
+    assert [i['needs_review'] for i in items] == [True, False]
+    items = uc.flag_continuing_starts([item(9.8, 30.0)], tr, [{'start_sec': 10.2, 'end_sec': 18.0}])
+    assert not items[0]['needs_review']      # 앵커 화면으로 시작하면 진짜 새 기사
