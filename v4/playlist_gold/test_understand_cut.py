@@ -962,7 +962,7 @@ def test_weekday_end_is_music_even_inside_an_item():
            {'start_sec': 2415.2, 'end_sec': 2415.9, 'text': 'SBS 홍석준입니다.'}] + closing
     speech = [(1267.0, 1487.0), (1500.0, 1968.5), (1971.0, 2290.0), (2318.4, 2416.0)]   # 1487~1500: 기사 속 현장음
     end, how, sure = ls.find_end(tr, 1267.0, co.SIGNOFF, speech, anchors, day_off=False)
-    assert (end, sure) == (2290.0, True) and '영상뉴스' in how
+    assert (end, how, sure) == (2290.0, '말 없는 음악 28초', True)
     # 예전: 마지막 기사 안에 음악과 스포츠 앞부분이 붙어서 2333.8 까지 갔음
     items = [_it(1, 1275.8, 1970.0, 'A', ['a']), _it(2, 1970.0, 2333.8, 'B', ['b']), _it(3, 2333.8, 2450.0, 'C', ['c'])]
     seoul = [{'start_sec': 900.0, 'end_sec': 903.0, 'text': 'SBS 김규리입니다.'}]
@@ -978,8 +978,8 @@ def test_weekend_end_is_where_ads_start():
     speech = [(1267.0, 2290.0), (2292.5, 2320.0), (2340.0, 2400.0), (3065.1, 3067.7)]
     args = (tr, 1267.0, co.SIGNOFF, speech, anchors, [1275.8, 2256.0])
     assert ls.find_end(*args, breaks=[1500.0, 2292.5], day_off=True) == (2292.5, '광고 시작', True)
-    # 평일이면 영상뉴스(긴 음악)를 먼저 믿고, 그것도 없으면 광고를 쓰되 사람 확인
-    assert ls.find_end(*args, breaks=[2292.5], day_off=False)[0] == 2320.0
+    # 날짜가 평일로 잘못 적혀 있어도 자리는 같고, 사람 확인만 붙음
+    assert ls.find_end(*args, breaks=[1500.0, 2292.5], day_off=False) == (2292.5, '광고 시작', False)
     short = (tr, 1267.0, co.SIGNOFF, [(1267.0, 2290.0), (2292.5, 3067.0)], anchors, [1275.8, 2256.0])
     assert ls.find_end(*short, breaks=[2292.5], day_off=False) == (2292.5, '광고 시작', False)
     assert ls.find_end(*short, day_off=True) == (3065.1, '방송 끝인사', False)
@@ -994,3 +994,19 @@ def test_day_kind():
     assert ls.day_kind('2027-02-08') == (False, '월요일')
     assert ls.day_kind('2027-02-08', ['2027-02-08'])[0]
     assert ls.day_kind(None) == (None, '')
+
+
+def test_stray_sound_in_music_does_not_push_the_end():
+    """12-16 방송: 영상뉴스 음악 속 1.1초를 "아멘"으로 받아 적어서 마지막 클립에 영상뉴스 2.4초가 붙었음."""
+    import local_section as ls
+    tr = [{'start_sec': 1438.0, 'end_sec': 1445.0, 'text': '시청자 여러분 안녕하십니까'},
+          {'start_sec': 1984.0, 'end_sec': 1985.5, 'text': 'KBC 이상환입니다.'},
+          {'start_sec': 2297.5, 'end_sec': 2306.9, 'text': '취업자는 1만 1천 명 증가했습니다.'},
+          {'start_sec': 2309.6, 'end_sec': 2310.5, 'text': '아멘'},
+          {'start_sec': 2477.0, 'end_sec': 2479.7, 'text': 'SBS 홍석준입니다.'}]
+    anchors = [{'start_sec': 2267.0, 'end_sec': 2277.0}]
+    speech = [(1438.0, 2305.5), (2305.7, 2307.4), (2309.9, 2311.0), (2327.5, 2480.0)]
+    assert ls.find_end(tr, 1438.0, co.SIGNOFF, speech, anchors, breaks=[2310.54]) == (2307.4, '말 없는 음악 20초', True)
+    # 짧아도 KBC 기자 끝인사면 진짜 말
+    tr[3] = {'start_sec': 2309.9, 'end_sec': 2311.0, 'text': 'KBC 박승현입니다.'}
+    assert ls.find_end(tr, 1438.0, co.SIGNOFF, speech, anchors)[0] == 2311.0

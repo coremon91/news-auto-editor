@@ -911,6 +911,8 @@ def greeting_span_keeps_intro(spans, decisions, views, min_chars=15):
                    note='방송 인사 뒤 첫 기사 소개 → 첫 기사로 살림 (인사는 뒤에서 뺌)')
         if nxt.get('decision') == 'new_item' and nxt.get('by') != 'human':
             nxt['decision'] = 'same_item'
+            if nxt.get('exception') == 'no_anchor_intro':   # 앵커 소개를 앞에 붙였으니 이제 예외가 아님
+                nxt['exception'] = ''
         say(f'  {span["span_id"]} {fmt_time(span["start_sec"])}: 방송 인사 뒤에 첫 기사 소개가 있어서 기사로 살렸습니다')
     return decisions
 
