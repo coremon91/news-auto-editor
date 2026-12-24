@@ -22,6 +22,8 @@ SPORTS = re.compile(r'스포츠\s*뉴스')
 CLOSING = re.compile(r'뉴스.{0,8}마(?:칩니다|치겠습니다)|시청해\s*주신')
 MUSIC_SEC = 12.0       # 말 없이 음악만 이만큼 = 영상뉴스 (기사 속 현장음보다 김)
 ANCHOR_MIN_SEC = 4.0   # 이보다 짧은 앵커 얼굴은 비슷한 다른 사람일 수 있음
+STRAY_SEC = 1.5        # 음악 속 짧은 소리를 말로 잘못 들은 것 (앞이 STRAY_GAP_SEC 넘게 비고 뒤에 긴 음악)
+STRAY_GAP_SEC = 2.0
 BEFORE_CLOSING_SEC = 10.0   # 끝인사 하러 나온 앵커를 새 기사로 보지 않게
 WEEKDAY_KO = '월화수목금토일'
 # 날짜가 늘 같은 공휴일. 설·추석·부처님오신날·대체공휴일은 config 의 understand.holidays 에 "2027-02-08" 처럼 적음
@@ -85,10 +87,11 @@ def find_end(transcript, start, signoff_re, speech=None, anchors=(), item_starts
              music_sec=MUSIC_SEC):
     """광주뉴스 끝 (시각, 찾은 방법, 확실한가). 못 찾으면 (None, '', False).
     1) 마지막 광주 기사 찾기: KBC 기자 끝인사와 KBC 앵커 얼굴이 마지막으로 나온 곳
-    2) 평일: 그 뒤 처음으로 말 없이 음악만 music_sec 넘게 나오는 곳(영상뉴스)
-       주말·휴일(day_off): 그 뒤 LLM 이 처음 광고·필러라고 한 곳(breaks)과 음악 중 먼저 나온 곳
+    2) 그 뒤 처음으로 말 없이 음악만 music_sec 넘게 나오는 곳(평일 영상뉴스)과
+       LLM 이 처음 광고·필러라고 한 곳(breaks, 주말·휴일 광고) 중 먼저 나온 곳
     3) 둘 다 없으면 다음 기사 경계나 방송 끝인사 (덜 확실 -> 사람 확인)
-    평일로 아는 날에 영상뉴스가 없으면 광고를 끝으로 쓰되 사람 확인으로 남깁니다 (등록 안 된 휴일일 수 있음).
+    날짜는 어디서 자를지에 쓰지 않습니다. 파일 이름이 올린 날짜일 때가 있어서 (12-16, 12-17 방송이 12-18 로 적힘).
+    광고에서 끝났는데 쉬는 날(day_off)이 아니면 사람 확인으로만 남깁니다.
     말소리(speech)가 없으면 자막 시각으로 셉니다."""
     segs = sorted((x for x in transcript if x['start_sec'] >= start), key=lambda x: x['start_sec'])
     close = closing_time(segs, start)
@@ -102,14 +105,19 @@ def find_end(transcript, start, signoff_re, speech=None, anchors=(), item_starts
 
     talk = sorted(speech or [(x['start_sec'], x['end_sec']) for x in segs])
     music, prev = None, None
-    for a, b in talk:
-        if prev is not None and last <= prev < stop and a - prev >= music_sec:
-            music = (prev, a - prev)
-            break
+    for i, (a, b) in enumerate(talk):
+        if prev is not None and last <= prev < stop:
+            after = talk[i + 1][0] if i + 1 < len(talk) else None
+            # 예: 12-16 방송 "아멘" 1.1초 (2309.9). 진짜 말은 2307.4 에 끝났고 영상뉴스는 2308.6 부터
+            stray = (b - a <= STRAY_SEC and a - prev >= STRAY_GAP_SEC and after is not None
+                     and after - b >= music_sec)
+            if a - prev >= music_sec or stray:
+                music = (prev, (after if stray else a) - prev)
+                break
         prev = b if prev is None else max(prev, b)
     ad = next((t for t in sorted(breaks) if last + 1.0 < t < stop), None)
-    if music and not (day_off and ad is not None and ad < music[0]):
-        return round(music[0], 3), f'말 없는 음악 {music[1]:.0f}초' + ('' if day_off else ' (영상뉴스)'), True
+    if music and (ad is None or ad >= music[0] - 3.0):
+        return round(music[0], 3), f'말 없는 음악 {music[1]:.0f}초', True
     if ad is not None:
         return round(ad, 3), '광고 시작', bool(day_off)
     cut = next((t for t in sorted(item_starts) if last + 5.0 < t <= (other['end_sec'] if other else limit)), None)
