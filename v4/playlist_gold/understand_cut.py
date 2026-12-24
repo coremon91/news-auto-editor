@@ -44,7 +44,8 @@ import caption_ocr
 import local_section as ls
 import numpy as np
 import pg_common as pg
-from local_section import LOCAL_GREETING, OTHER_SIGNOFF
+import greeting as gr
+from local_section import OTHER_SIGNOFF
 
 HERE = Path(__file__).resolve().parent
 REMOTE = HERE.parent / 'remote_llm'
@@ -730,69 +731,22 @@ def keep_weather(spans, decisions, views):
     return decisions
 
 
-# 인사 바로 뒤 20글자 안의 "… 시작합니다"까지 인사로 봅니다. 프로그램 이름은 "모닝화이드"처럼 잘못 들릴 때가 있음 (_7RsIvIbj0E)
-GREETING = re.compile(r'(여러분[\s,.]*안녕하(?:십니까|세요)(?:[\s,.]*[^,.?!]{0,20}?시작(?:합니다|하겠습니다))?|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*?\s*(?:시작(?:합니다|하겠습니다)|입니다))')
-
-
-def greeting_end(seg, speech):
-    """자막 한 줄이 방송 인사로 시작하면 인사가 끝나는 시각. 아니면 None.
-    단어 시각(whisper word_timestamps)이 있으면 그걸로, 없으면 말소리 덩어리(Silero VAD)에 글자 수를 나눠 맞춤."""
-    text = seg['text']
-    m = None
-    for m in GREETING.finditer(text):
-        pass
-    if m is None or GREETING.search(text).start() > 12:   # 앞에 "KBC 8시" 정도까지만
-        return None
-    rest = text[m.end():].lstrip(' .?!,')
-    if not rest:
-        return seg['end_sec']                        # 줄 전체가 인사
-    words = seg.get('words') or []
-    if words:
-        n, done = 0, None
-        for w0, w1, word in words:
-            n += len(word.replace(' ', ''))
-            if n >= len(text[:m.end()].replace(' ', '')):
-                done = w1
-                break
-        return done
-    if not speech:
-        return None
-    chunks = [(max(a, seg['start_sec']), min(b, seg['end_sec'])) for a, b in speech
-              if b > seg['start_sec'] and a < seg['end_sec']]
-    total = sum(b - a for a, b in chunks)
-    if len(chunks) < 2 or total <= 0:
-        return None
-    want = total * len(text[:m.end()].replace(' ', '')) / len(text.replace(' ', ''))
-    acc, best = 0.0, None
-    for a, b in chunks[:-1]:                         # 덩어리 끝(=말 사이 틈) 중 가장 가까운 곳
-        acc += b - a
-        if best is None or abs(acc - want) < abs(best[0] - want):
-            best = (acc, b)
-    return best[1]
-
-
-def drop_greetings(items, transcript, speech=None, within=6.0):
+def drop_greetings(items, transcript, speech=None, anchors=(), within=6.0):
     """기사 처음에 붙은 방송 시작 인사("여러분 안녕하십니까. KBC 모닝와이드 시작합니다.")만 뺍니다.
+    앵커 얼굴이 처음 나온 자리를 먼저 보고, 인사가 자막 두 줄로 나뉘어도 끝까지 읽습니다 (greeting.py).
     인사가 끝난 시각을 기사 시작으로 (정확한 자리는 뒤에서 말소리 틈 + 화면 전환으로 다시 맞춤).
     인사와 기사 소개가 자막 한 줄에 같이 있어도 인사 부분만 뺍니다."""
     segs = sorted(transcript, key=lambda x: x['start_sec'])
+    face = gr.first_face(anchors)
     for it in items:
-        for seg in segs:
-            if seg['start_sec'] < it['start_sec'] - 0.5:
-                continue
-            if seg['start_sec'] > it['start_sec'] + within:
-                break
-            end = greeting_end(seg, speech)
-            if end is None:
-                break
-            nxt = next((x['start_sec'] for x in segs if x['start_sec'] >= end - 0.05), None)
-            if end >= seg['end_sec'] - 0.05:          # 줄 전체가 인사 -> 다음 줄 시작
-                end = nxt
-            if end is not None and end < it['end_sec'] - 1.0:
-                it['start_sec'] = round(end, 3)
-                it['notes'].append('방송 시작 인사 뺌')
-                say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다 ({fmt_time(end)}부터): "{seg["text"][:30]}"')
-            break
+        i = next((k for k, x in enumerate(segs) if x['start_sec'] >= it['start_sec'] - 0.5), None)
+        if i is None or segs[i]['start_sec'] > it['start_sec'] + within:
+            continue
+        end = gr.read_greeting(segs, i, face, speech)
+        if end is not None and end < it['end_sec'] - 1.0:
+            it['start_sec'] = round(end, 3)
+            it['notes'].append('방송 시작 인사 뺌')
+            say(f'  {it["item_no"]}번 기사 처음의 방송 인사를 뺐습니다 ({fmt_time(end)}부터): "{segs[i]["text"][:30]}"')
     if items and speech and '방송 시작 인사 뺌' not in items[0]['notes']:
         drop_unheard_greeting(items[0], segs, speech)
     return items
@@ -817,12 +771,9 @@ def drop_opening(items, transcript, anchors=(), look=240.0):
     예: U8rA3Uen8HA 8뉴스는 0:09~0:57 이 오늘의 주요 뉴스 예고, 0:57 에 첫 인사.
     인사가 자막에 없으면 (CQzGtbpYDSw: 예고 0:01~1:02 뒤 인사 없이 바로 첫 기사) 앵커 얼굴이 처음 나온 곳을 씁니다.
     예고에는 앵커 화면이 나오지 않고, 첫 기사는 앵커 소개로 시작합니다."""
-    first = next((x for x in sorted(transcript, key=lambda x: x['start_sec'])
-                  if x['start_sec'] < look and GREETING.search(x['text'])), None)
+    g = gr.greeting_start(transcript, anchors, look)
     slack = 0.0
-    if first is not None:
-        g = first['start_sec']
-    else:
+    if g is None:
         slack = 3.0              # 얼굴 찾기는 1초쯤 늦을 수 있음 -> 바로 앞에서 시작하는 기사는 그대로
         starts = sorted(a['start_sec'] for a in anchors if a['start_sec'] < look)
         if not starts:
@@ -921,14 +872,19 @@ def greeting_span_keeps_intro(spans, decisions, views, min_chars=15):
         if nxt.get('decision') not in ('new_item', 'same_item'):
             continue
         said = re.findall(r'"([^"\n]*)"', views[i][1] or '')       # 시간표의 말 줄만 (말: "…")
-        text = ' '.join(said)
-        m = LOCAL_GREETING.search(said[0]) if said else None
-        if m is None or m.start() > 15:
+        if not said:
             continue
-        g = None
-        for g in GREETING.finditer(text):
-            pass
-        rest = re.sub(r'[^가-힣A-Za-z0-9]', '', text[g.end():])
+        # 얼굴만 믿는 건 방송 첫 앵커 화면일 때만 (뒤쪽의 '빼기'는 인사말이 분명해야 함)
+        near = 'anchor_at_start' in span.get('flags', []) and not any(d.get('decision') == 'new_item' for d in decisions[:i])
+        lead, hello = gr.greeting_chars(said[0], near_face=near), bool(gr.HELLO.search(said[0]))
+        if not lead:
+            continue
+        rest = said[0][lead:]
+        for line in said[1:]:                       # 인사가 두 줄로 나뉘면 둘째 줄도 인사
+            n = gr.greeting_chars(line, hello) if hello and not rest.strip(' .?!,') else 0
+            hello = bool(n and gr.HELLO.search(line))
+            rest += line[n:]
+        rest = re.sub(r'[^가-힣A-Za-z0-9]', '', rest)
         if len(rest) < min_chars:
             continue
         dec.update(decision='new_item', title=nxt.get('title') or dec.get('title', ''),
@@ -1099,7 +1055,7 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=(), an
     if speech is None:
         say('  (Silero VAD 가 설치돼 있지 않아서 소리 크기(dB)로 말 구간을 셉니다. install.bat 을 다시 실행하면 좋아요.)')
         speech, method = bt.speech_from_silences(silences, duration), 'silence_db'
-    items = drop_greetings(items, list(transcript), speech)
+    items = drop_greetings(items, list(transcript), speech, anchors)
     fps = bt.video_fps(video['local_media'], config['tools']['ffprobe'])
     finder = bt.ShotFinder(config, video, fps)
 
