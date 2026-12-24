@@ -48,6 +48,8 @@ STEP = re.compile(r'^\s*\[(\d+)/(\d+)\]\s*(.*)')
 WHISPER_PROGRESS = re.compile(r'\d+:\d\d\s*/\s*\d+:\d\d.*\(\d+%\)')
 SESSION_HOURS = 24 * 14
 MAX_LOG = 400
+MAX_SCRIPT = 2_000_000                                # 앵커 원고 .txt 크기 한도
+SCRIPT_NAME = re.compile(r'script_\d{8}_\d{6}_[0-9a-f]{6}\.txt')
 
 
 def server_log(text):
@@ -138,10 +140,11 @@ class Queue:
         return next((j for j in self.jobs if j['id'] == job_id), None)
 
     # ---- 추가·취소·삭제
-    def add(self, source, options, title, upload=None, url=None):
+    def add(self, source, options, title, upload=None, url=None, script=None):
         with self.lock:
             job = {'id': time.strftime('%Y%m%d_%H%M%S_') + secrets.token_hex(3), 'title': title,
                    'source': source, 'upload': str(upload) if upload else None, 'url': url,
+                   'script': str(script) if script else None,
                    'options': options, 'state': 'queued', 'created': time.time(), 'started': None,
                    'ended': None, 'step': 0, 'total': 12, 'step_text': '차례를 기다리는 중', 'log': [],
                    'zip': None, 'zip_size': 0, 'items': 0, 'error': None}
@@ -149,6 +152,15 @@ class Queue:
             self.save()
         self.wake.set()
         return job
+
+    def script_path(self, name):
+        """/api/script 가 돌려준 이름 -> 앵커 원고 파일. 안 골랐으면 None."""
+        if not name:
+            return None
+        path = self.uploads / str(name)
+        if not SCRIPT_NAME.fullmatch(str(name)) or not path.is_file():
+            raise ValueError('앵커 원고 파일을 다시 골라 주세요.')
+        return path
 
     def cancel(self, job_id):
         with self.lock:
@@ -174,7 +186,7 @@ class Queue:
                 raise ValueError('없는 작업입니다.')
             if j['state'] in ('running', 'queued'):
                 raise ValueError('돌고 있거나 기다리는 작업은 먼저 [취소]해 주세요.')
-            for key in ('upload', 'zip'):
+            for key in ('upload', 'zip', 'script'):
                 if j.get(key):
                     p = Path(j[key])
                     if p.is_file() and (p.parent == self.uploads or p.parent == self.results):
@@ -277,6 +289,10 @@ class Queue:
         if o.get('vision'):
             cmd.append('--vision')
         cmd += ['--section', o.get('section') or 'auto']
+        if not o.get('ocr', True):
+            cmd.append('--no-ocr')
+        if j.get('script'):
+            cmd += ['--script', j['script']]
         env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1', PYTHONUNBUFFERED='1')
         flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         proc = subprocess.Popen(cmd, cwd=str(V4), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -364,7 +380,7 @@ def make_zip(result_dir, dest, title):
     with zipfile.ZipFile(tmp, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) as z:
         for p in mp4s:
             z.write(p, f'{folder}/{p.name}')
-        for name in ('report.md', 'review.csv', 'items.json'):
+        for name in ('report.md', 'review.csv', 'captions.csv', 'script.csv', 'items.json'):
             if (result_dir / name).is_file():
                 z.write(result_dir / name, f'{folder}/{name}')
     os.replace(tmp, dest)
@@ -397,7 +413,8 @@ def clean_options(q):
     if date and not re.fullmatch(r'20\d\d-[01]\d-[0-3]\d', date):
         raise ValueError('날짜는 2026-12-14 모양으로 적어 주세요.')
     return {'stt': stt, 'whisper_model': model, 'program': program, 'date': date, 'section': section,
-            'vision': q.get('vision') in ('1', 'true', 'on', True)}
+            'vision': q.get('vision') in ('1', 'true', 'on', True),
+            'ocr': q.get('ocr', '1') in ('1', 'true', 'on', True)}
 
 
 def lan_addresses():
@@ -552,6 +569,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == '/api/upload':
             return self._upload(url)
+        if url.path == '/api/script':
+            return self._script()
         n = int(self.headers.get('Content-Length') or 0)
         if n > 100_000:
             self._drain()
@@ -577,7 +596,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('유튜브 주소가 아닌 것 같습니다. 예: https://www.youtube.com/watch?v=XXXXXXXXXXX')
                 opts = clean_options(form)
                 title = safe_name(form.get('title')) or link
-                job = queue.add('youtube', opts, title, url=link)
+                job = queue.add('youtube', opts, title, url=link, script=queue.script_path(form.get('script')))
                 return self._send(200, {'ok': True, 'id': job['id']})
             if url.path == '/api/cancel':
                 return self._send(200, {'ok': queue.cancel(str(form.get('id')))})
@@ -587,6 +606,27 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError) as e:
             return self._send(200, {'ok': False, 'error': str(e)})
         return self._send(404, {'error': 'not found'})
+
+    def _script(self):
+        """앵커 원고(.txt) 내용을 받아 저장하고, 기사가 몇 개인지 알려 줍니다."""
+        n = int(self.headers.get('Content-Length') or 0)
+        if not self._authed(post=True) or n > MAX_SCRIPT:
+            self._drain()
+            if n > MAX_SCRIPT:
+                return self._send(200, {'ok': False, 'error': '원고 파일이 너무 큽니다. 글자만 있는 .txt 인지 봐 주세요.'})
+            return self._send(401, {'ok': False, 'error': '다시 로그인해 주세요.'})
+        sys.path.insert(0, str(PG))
+        import anchor_script
+        path = self.server.queue.uploads / f'script_{time.strftime("%Y%m%d_%H%M%S")}_{secrets.token_hex(3)}.txt'
+        try:
+            path.write_bytes(self.rfile.read(n))
+            count = len(anchor_script.stories(anchor_script.read_text(path)))
+            if not count:
+                raise ValueError('원고에서 기사를 찾지 못했습니다. 기사 사이에 @@@@@@ 가 있는 .txt 파일인지 봐 주세요.')
+        except (OSError, ValueError) as e:
+            path.unlink(missing_ok=True)
+            return self._send(200, {'ok': False, 'error': str(e)})
+        return self._send(200, {'ok': True, 'script': path.name, 'count': count})
 
     def _upload(self, url):
         """브라우저가 파일 내용을 그대로 보냅니다 (옵션은 주소 뒤 ?에). 조금씩 디스크에 씁니다."""
@@ -607,6 +647,7 @@ class Handler(BaseHTTPRequestHandler):
             if n * 2 + 5e9 > free:   # 원본 + 잘린 MP4 + 여유
                 raise ValueError(f'자료 폴더 디스크 공간이 모자랍니다 (남은 공간 {free / 1e9:.0f}GB). 오래된 작업을 지워 주세요.')
             opts = clean_options(q)
+            script = queue.script_path(q.get('script'))
             if opts['stt'] == 'youtube':
                 opts['stt'] = 'whisper'
         except ValueError as e:
@@ -634,7 +675,7 @@ class Handler(BaseHTTPRequestHandler):
         if not opts['date']:
             m = re.search(r'(20\d\d)[-._]?([01]\d)[-._]?([0-3]\d)', name)
             opts['date'] = f'{m.group(1)}-{m.group(2)}-{m.group(3)}' if m else ''
-        job = queue.add('upload', opts, title, upload=dest)
+        job = queue.add('upload', opts, title, upload=dest, script=script)
         server_log(f'올림 {self.client_address[0]} {name} {n / 1e9:.2f}GB → {job["id"]}')
         return self._send(200, {'ok': True, 'id': job['id']})
 
