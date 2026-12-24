@@ -165,6 +165,24 @@ class WebTest(unittest.TestCase):
         self.assertFalse(Path(job['upload']).exists())
         self.assertFalse(Path(job['zip']).exists())
 
+    def test_script_upload_goes_with_the_job(self):
+        self.assertEqual(self.req('/api/script', raw=b'x')[0], 401)
+        self.login()
+        d = json.loads(self.req('/api/script', raw='원고가 비슷하지만 나눔 표시도 없고 짧음'.encode('cp949')[:10])[1])
+        self.assertFalse(d['ok'])
+        text = '@@@@@@\n첫 번째 기사의 앵커 원고 문장입니다.\n@@@@@@\n두 번째 기사의 앵커 원고 문장입니다.'
+        d = json.loads(self.req('/api/script', raw=text.encode('cp949'))[1])
+        self.assertEqual((d['ok'], d['count']), (True, 2))
+        bad = json.loads(self.req('/api/upload?name=a.mp4&script=../jobs.json', raw=b'v' * 10)[1])
+        self.assertIn('원고', bad['error'])
+        up = json.loads(self.req('/api/upload?name=a.mp4&ocr=0&script=' + d['script'], raw=b'v' * 10)[1])
+        j = self.wait_state(up['id'], ('done', 'failed'))
+        self.assertFalse(j['options']['ocr'])
+        script = Path(self.q.get(up['id'])['script'])
+        self.assertEqual(script.read_bytes(), text.encode('cp949'))
+        self.req('/api/delete', {'id': up['id']})
+        self.assertFalse(script.exists())
+
     def test_failure_shows_error(self):
         self.login()
         d = json.loads(self.req('/api/upload?name=a.mp4&title=fail_me', raw=b'v' * 10)[1])

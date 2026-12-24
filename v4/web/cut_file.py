@@ -131,6 +131,10 @@ def build_run_args(video_id, a, config_path):
         args = ['--config', str(config_path)] + args
     if not a.vision:
         args.append('--no-vision')
+    if getattr(a, 'no_ocr', False):
+        args.append('--no-ocr')
+    if getattr(a, 'script', None):
+        args += ['--script', a.script]
     return args
 
 
@@ -147,6 +151,8 @@ def main(argv=None):
     ap.add_argument('--vision', action='store_true', help='화면 설명(VL 모델)도 쓰기 (느림)')
     ap.add_argument('--section', default='auto', choices=['auto', 'local', 'all'],
                     help='auto: 온에어 전체 파일(서울+광주+스포츠)이면 광주뉴스만 / local: 광주뉴스만 / all: 전부')
+    ap.add_argument('--no-ocr', action='store_true', help='화면 자막 읽기(OCR) 비교 안 하기')
+    ap.add_argument('--script', help='앵커 원고 .txt (기사 사이는 @@@@@@)')
     ap.add_argument('--config', default=str(PG / 'config.json'))
     a = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):

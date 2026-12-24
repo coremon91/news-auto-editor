@@ -98,6 +98,9 @@
       <option value="local">광주뉴스만 (중간 KBC 인사 ~ 영상뉴스 앞)</option>
       <option value="all">전부 (방송 전체를 기사별로)</option>
     </select>
+    <label>앵커 원고 (있으면) — 기사 사이가 @@@@@@ 로 나뉜 .txt</label>
+    <input type="file" id="script" accept=".txt,text/plain">
+    <label class="check"><input type="checkbox" id="ocr" checked> 화면 자막도 읽어서 음성 글자와 비교하기 (참고 표시)</label>
     <label class="check"><input type="checkbox" id="vision"> 화면 설명(VL 모델)도 쓰기 — 더 똑똑하지만 오래 걸림</label>
     <div style="margin-top:14px; display:flex; gap:10px; align-items:center">
       <button id="go" type="button">자르기 시작</button>
@@ -158,18 +161,29 @@ function pick(f) { picked = f; $('picked').textContent = '고른 파일: ' + f.n
 
 function options() {
   return {title: $('title').value.trim(), date: $('date').value, program: $('program').value,
-          whisper_model: $('model').value, section: $('section').value, vision: $('vision').checked ? '1' : ''};
+          whisper_model: $('model').value, section: $('section').value, vision: $('vision').checked ? '1' : '', ocr: $('ocr').checked ? '1' : '0'};
+}
+async function sendScript() {   // 앵커 원고를 먼저 보내고, 서버가 붙인 이름을 돌려받음
+  const f = $('script').files[0];
+  if (!f) return '';
+  const r = await fetch('/api/script', {method: 'POST', headers: {'X-AutoCut': '1', 'Content-Type': 'application/octet-stream'}, body: f});
+  if (r.status === 401) { showLogin(); throw new Error('login'); }
+  const d = await r.json();
+  if (!d.ok) throw new Error(d.error);
+  $('goMsg').textContent = '앵커 원고에서 기사 ' + d.count + '개를 읽었습니다.';
+  return d.script;
 }
 
 $('go').onclick = async () => {
   $('goErr').textContent = ''; $('goMsg').textContent = '';
   const o = options();
+  if (mode === 'file' && !picked) { $('goErr').textContent = '먼저 방송 파일을 골라 주세요.'; return; }
+  try { o.script = await sendScript(); } catch (e) { if (e.message !== 'login') $('goErr').textContent = '앵커 원고: ' + e.message; return; }
   if (mode === 'yt') {
     const d = await api('/api/youtube', {...o, url: $('yt').value.trim(), stt: $('ytStt').value});
-    if (d.ok) { $('yt').value = ''; $('goMsg').textContent = '줄에 넣었습니다.'; refresh(); } else $('goErr').textContent = d.error;
+    if (d.ok) { $('yt').value = ''; $('script').value = ''; $('goMsg').textContent = '줄에 넣었습니다.'; refresh(); } else $('goErr').textContent = d.error;
     return;
   }
-  if (!picked) { $('goErr').textContent = '먼저 방송 파일을 골라 주세요.'; return; }
   const q = new URLSearchParams({...o, name: picked.name, stt: 'whisper'});
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/upload?' + q.toString());
@@ -188,7 +202,7 @@ $('go').onclick = async () => {
     let d = {};
     try { d = JSON.parse(xhr.responseText); } catch (e) { d = {error: '서버 응답이 이상합니다 (' + xhr.status + ')'}; }
     if (xhr.status === 401) { showLogin(); return; }
-    if (d.ok) { picked = null; $('file').value = ''; $('picked').textContent = ''; $('goMsg').textContent = '다 올렸습니다. 줄에 넣었어요.'; refresh(); }
+    if (d.ok) { picked = null; $('script').value = ''; $('file').value = ''; $('picked').textContent = ''; $('goMsg').textContent = '다 올렸습니다. 줄에 넣었어요.'; refresh(); }
     else $('goErr').textContent = d.error || '실패';
   };
   xhr.onerror = () => { $('go').disabled = false; $('up').classList.add('hide'); $('goErr').textContent = '올리는 중에 연결이 끊겼습니다. 다시 해 주세요.'; };

@@ -18,7 +18,8 @@ r"""2단계: 내용을 이해해서 자르기. 방송을 "시간표 글"로 바�
   9    LLM 판단: 후보 사이 구간마다 "새 기사 / 같은 기사 / 필러 / 빼기" + 확신(0~1)
        비슷한 과거 사례(예외 포함)를 사례집에서 찾아 예시로 같이 보여 줌
   10   기사 묶기 + 경계 자르기: 말과 말 사이 틈(Silero VAD) 안에서 화면 전환(TransNet V2) 프레임 (boundary_tools.py)
-  11   확신 낮은 곳은 review.csv에 ★ 표시. "고친판단" 칸을 채우고 다시 돌리면 그대로 쓰고 사례집에 저장
+  11   참고 비교: 화면 자막(caption_ocr.py)과 앵커 원고(--script, anchor_script.py)를 음성 글자와 맞춰 봄 → captions.csv, script.csv
+       확신 낮은 곳은 review.csv에 ★ 표시. "고친판단" 칸을 채우고 다시 돌리면 그대로 쓰고 사례집에 저장
   12   (학습 때만) 유튜브 클립과 비교 + 이 방송에서 사례를 뽑아 사례집에 추가
 
 결과: <data_root>/one_test/<방송ID>/understand/  report.md, review.csv, items.json, timeline.txt
@@ -38,6 +39,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import anchor_script
+import caption_ocr
 import local_section as ls
 import numpy as np
 import pg_common as pg
@@ -1109,7 +1112,8 @@ def cut_items(config, video, items, out_b, silences, duration, transcript=(), an
 
 
 # ================================================================ 5. 사람 확인 (review.csv)
-REVIEW_FIELDS = ['확인', 'span_id', '시작', '끝', '시작초', 'LLM판단', '확신', '제목', '이유', '앞부분 말', '고친판단', '메모']
+REVIEW_FIELDS = ['확인', 'span_id', '시작', '끝', '시작초', 'LLM판단', '확신', '제목', '이유', '앞부분 말',
+                 '화면 제목', '자막 비교', '원고 비교', '고친판단', '메모']
 
 
 def read_review_fixes(path):
@@ -1129,7 +1133,8 @@ def read_review_fixes(path):
     return fixes
 
 
-def write_review(path, spans, decisions, review_below, rows):
+def write_review(path, spans, decisions, review_below, rows, refs=None):
+    refs = refs or {}
     with Path(path).open('w', encoding='utf-8-sig', newline='') as f:
         w = csv.DictWriter(f, fieldnames=REVIEW_FIELDS)
         w.writeheader()
@@ -1142,7 +1147,7 @@ def write_review(path, spans, decisions, review_below, rows):
                 'span_id': span['span_id'], '시작': fmt_time(span['start_sec']), '끝': fmt_time(span['end_sec']),
                 '시작초': f'{span["start_sec"]:.3f}', 'LLM판단': DECISION_KO.get(dec.get('llm_decision', dec.get('decision'))),
                 '확신': dec.get('confidence'), '제목': dec.get('title', ''), '이유': dec.get('reason', ''),
-                '앞부분 말': first[:80], '고친판단': dec['decision'] if human else '', '메모': dec.get('note', ''),
+                '앞부분 말': first[:80], **refs.get(span['span_id'], {}), '고친판단': dec['decision'] if human else '', '메모': dec.get('note', ''),
             })
 
 
@@ -1377,11 +1382,14 @@ def render_report(video, items, spans, decisions, summaries, info, params):
               + (', '.join(fmt_time(t) for t in ch.get('dropped', [])) or '없음'), '']
     if not any(ch.get(k) for k in ('merged', 'added', 'dropped')):
         lines += ['> 1단계와 기사 시작이 모두 같습니다. 예시 사례가 없으면 이렇게 되기 쉽습니다 ("② 사례 모으기"를 먼저).', '']
-    lines += ['## 기사', '', '| # | 시작 | 끝 | 길이 | 제목 | 확신 | 예외 | 메모 |', '|---|---|---|---|---|---|---|---|']
+    captions, script_rows = info.get('captions'), info.get('script')
+    head = ' 화면 제목 |' if captions else ''
+    lines += ['## 기사', '', f'| # | 시작 | 끝 | 길이 | 제목 |{head} 확신 | 예외 | 메모 |', '|---|---|---|---|---|---|---|---|' + ('---|' if captions else '')]
     for it in items:
         exc = ', '.join(EXCEPTION_KO.get(e, e) for e in it['exceptions'])
+        shown = caption_ocr.screen_title(captions['doc'], it['start_sec'], it['end_sec']).replace('|', '/') + ' | ' if captions else ''
         lines.append(f'| {it["item_no"]} | {fmt_time(it["start_sec"])} | {fmt_time(it["end_sec"])} | '
-                     f'{it["end_sec"] - it["start_sec"]:.0f}초 | {(it["title"] or "").replace("|", "/")} | '
+                     f'{it["end_sec"] - it["start_sec"]:.0f}초 | {(it["title"] or "").replace("|", "/")} | {shown}'
                      f'{it["confidence"]:.2f}{" ★" if it["needs_review"] else ""} | {exc} | {"; ".join(it["notes"])} |')
     if any('raw_start_sec' in it for it in items):
         lines += ['', '## 기사 경계 (말소리 틈 + 화면 전환)', '',
@@ -1391,6 +1399,10 @@ def render_report(video, items, spans, decisions, summaries, info, params):
         for it in items:
             lines.append(f'| {it["item_no"]} | {it["raw_start_sec"]:.2f} → {it["start_sec"]:.3f} | {it.get("start_how", "")} | '
                          f'{it["raw_end_sec"]:.2f} → {it["end_sec"]:.3f} | {it.get("end_how", "")} |')
+    if captions:
+        lines += caption_ocr.report_lines(captions['rows'], fmt_time)
+    if script_rows:
+        lines += anchor_script.report_lines(script_rows, items, fmt_time)
     if low:
         lines += ['', '## 사람이 봐 주세요 (확신 낮음)', '',
                   'review.csv 를 엑셀로 열고 ★ 줄의 "고친판단" 칸에 새기사 / 같은기사 / 필러 / 빼기 중 하나를 적어 저장한 뒤 다시 돌리면 그대로 씁니다.', '']
@@ -1485,6 +1497,62 @@ def make_timeline(config, video, out_b, out, seg_doc, transcript, duration, args
             'transcript': transcript, 'speech': speech}
 
 
+def compare_captions(config, video, out, items, transcript, args):
+    """화면 자막 ↔ 음성 글자. 못 하면 None (자르기 결과에는 영향 없음)."""
+    (out / 'captions.csv').unlink(missing_ok=True)      # 예전에 돌린 결과가 남아 섞이지 않게
+    if getattr(args, 'no_ocr', False) or not items:
+        say('  화면 자막 비교는 건너뜁니다.')
+        return None
+    if not caption_ocr.available():
+        say('  화면 자막 읽는 프로그램(easyocr)이 없어서 건너뜁니다. install.bat 을 다시 더블클릭하면 설치됩니다.')
+        return None
+    try:
+        doc = caption_ocr.read_captions(config, video, out, items[0]['start_sec'], items[-1]['end_sec'])
+    except Exception as e:  # noqa: BLE001  (참고 자료라서, 실패해도 이미 자른 결과는 그대로 내보냄)
+        say(f'  화면 자막을 읽지 못해서 건너뜁니다: {e!r}')
+        return None
+    rows = caption_ocr.compare(doc['captions'], transcript)
+    caption_ocr.write_csv(out / 'captions.csv', rows, items, fmt_time)
+    say(f'  인터뷰 자막 {len(rows)}개 중 음성 글자와 다르거나 없는 곳 {sum(r["verdict"] != "same" for r in rows)}개 (captions.csv)')
+    return {'doc': doc, 'rows': rows}
+
+
+def compare_script(out, items, transcript, args):
+    """앵커 원고 ↔ 음성 글자·클립 시작. 원고가 없으면 None."""
+    (out / 'script.csv').unlink(missing_ok=True)
+    path = getattr(args, 'script', None)
+    if not path:
+        return None
+    try:
+        script = anchor_script.stories(anchor_script.read_text(path))
+    except (OSError, ValueError) as e:
+        say(f'  앵커 원고를 읽지 못해서 건너뜁니다: {e}')
+        return None
+    if not script:
+        say('  앵커 원고에서 기사를 찾지 못해서 건너뜁니다 (기사 사이에 @@@@@@ 가 있는지 봐 주세요).')
+        return None
+    rows = anchor_script.match(script, transcript, items)
+    anchor_script.write_csv(out / 'script.csv', rows, fmt_time)
+    say(f'  앵커 원고 기사 {len(rows)}개 중 클립 시작과 맞는 곳 {sum(r["verdict"] == "start" for r in rows)}개 (script.csv)')
+    return rows
+
+
+def review_refs(spans, captions, script_rows):
+    """review.csv 의 참고 칸 {span_id: {'화면 제목', '자막 비교', '원고 비교'}}."""
+    refs = {}
+    for sp in spans:
+        a, b = sp['start_sec'], sp['end_sec']
+        r = refs[sp['span_id']] = {}
+        if captions:
+            r['화면 제목'] = caption_ocr.screen_title(captions['doc'], a, b)
+            r['자막 비교'] = caption_ocr.count_text(captions['rows'], a, b)
+        # 경계를 다듬으며 몇 초 움직일 수 있어서, 원고 시작이 구간 시작보다 조금 앞이어도 이 구간으로 봄
+        mine = [x for x in script_rows or [] if x['start_sec'] is not None and a - 2.0 <= x['start_sec'] < b - 2.0]
+        if mine:
+            r['원고 비교'] = ' / '.join(f'원고 {x["no"]}번 {anchor_script.VERDICT_KO[x["verdict"]]}' for x in mine)
+    return refs
+
+
 def cmd_run(args):
     import cut_one_broadcast as co
     total = 12
@@ -1531,8 +1599,11 @@ def cmd_run(args):
                                        'broadcast_date': video.get('broadcast_date'), 'generated_at': pg.now(),
                                        'llm': llm_label, 'vision': vision_label, 'items': items})
 
-    say(f'[11/{total}] 사람 확인 목록 (review.csv)')
-    write_review(out / 'review.csv', spans, decisions, params['review_below'], rows)
+    say(f'[11/{total}] 참고 비교(화면 자막·앵커 원고) + 사람 확인 목록 (review.csv)')
+    captions = compare_captions(config, video, out, items, transcript, args)
+    script_rows = compare_script(out, items, transcript, args)
+    write_review(out / 'review.csv', spans, decisions, params['review_below'], rows,
+                 review_refs(spans, captions, script_rows))
     human = [make_case(video['video_id'], s, d['decision'], b, i, 'review', tags_for(s, d['decision']),
                        d.get('note', ''), video.get('broadcast_date'))
              for s, d, (b, i) in zip(spans, decisions, views) if d.get('by') == 'human']
@@ -1557,7 +1628,7 @@ def cmd_run(args):
     changes = changes_from_stage1(seg_doc.get('segments', []), items)
     info = {'stt': tr['source'], 'vision': vision_label, 'llm': llm_label, 'cases': len(cases),
             'usable_cases': usable, 'fillers': len(fillers), 'changes': changes,
-            'humans': len(fixes), 'section': section}
+            'humans': len(fixes), 'section': section, 'captions': captions, 'script': script_rows}
     (out / 'report.md').write_text(render_report(video, items, spans, decisions, summaries, info, params), encoding='utf-8')
     if args.mp4:
         say('[+] 기사별 MP4 만들기')
@@ -1676,6 +1747,8 @@ def main(argv=None):
     run.add_argument('--profile', help='판단 LLM 프로필 (기본: llm_config 의 기본값, 보통 qwen)')
     run.add_argument('--vision-profile', default='nemotron', help='화면 설명 LLM 프로필')
     run.add_argument('--no-vision', action='store_true', help='화면 설명 없이 (빠름)')
+    run.add_argument('--no-ocr', action='store_true', help='화면 자막 읽기(OCR) 비교 안 하기')
+    run.add_argument('--script', help='앵커 원고 .txt (기사 사이는 @@@@@@). 음성 글자·클립 시작과 비교')
     run.add_argument('--timeout', type=float)
     run.add_argument('--mp4', action='store_true', help='기사별 MP4도 만들기')
     run.add_argument('--no-compare', action='store_true', help='유튜브 클립과 비교하지 않기')

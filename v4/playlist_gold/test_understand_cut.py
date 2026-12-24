@@ -282,8 +282,14 @@ def test_run_end_to_end_with_fake_llm(tmp_path, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv('LLM_BASE_URL', f'http://127.0.0.1:{server.server_port}')
     monkeypatch.setenv('LLM_API_KEY', '')
+    script = tmp_path / 's.txt'
+    script.write_text('@@@@@@\n첫 소식입니다 광주시 예산\n@@@@@@\n다음 소식입니다 날씨 전해 드립니다 여러분', encoding='cp949')
+    captions = {'topics': [[1, '광주시 예산안 심사']] * 2, 'captions': [
+        {'kind': 'speech', 'start_sec': 20.0, 'end_sec': 23.0, 'text': '글자로 못 받은 인터뷰', 'name': '시민', 'conf': 0.9}]}
+    monkeypatch.setattr(uc.caption_ocr, 'available', lambda: True)
+    monkeypatch.setattr(uc.caption_ocr, 'read_captions', lambda *a: captions)
     try:
-        uc.main(['--config', str(config_path), 'run', '--video', 'TESTVIDEO01', '--no-vision'])
+        uc.main(['--config', str(config_path), 'run', '--video', 'TESTVIDEO01', '--no-vision', '--script', str(script)])
     finally:
         server.shutdown()
     out = root / 'one_test' / 'TESTVIDEO01' / 'understand'
@@ -291,6 +297,9 @@ def test_run_end_to_end_with_fake_llm(tmp_path, monkeypatch):
     assert [round(i['start_sec'], 1) for i in items] == [0.0, 31.0]
     assert items[0]['end_sec'] == items[1]['start_sec']  # 앞 기사 끝 = 다음 기사 시작 (겹침 없음)
     assert (out / 'review.csv').exists() and (out / 'timeline.txt').exists()
+    report = (out / 'report.md').read_text(encoding='utf-8')
+    assert '광주시 예산안 심사' in report and '글자로 못 받은 인터뷰' in report and '앵커 원고와 비교' in report
+    assert (out / 'captions.csv').exists() and (out / 'script.csv').exists()
     assert asked and '<TIMELINE_UNTRUSTED>' in asked[0]
 
 
