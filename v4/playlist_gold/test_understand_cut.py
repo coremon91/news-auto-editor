@@ -1019,3 +1019,38 @@ def test_stray_sound_in_music_does_not_push_the_end():
     # 짧아도 KBC 기자 끝인사면 진짜 말
     tr[3] = {'start_sec': 2309.9, 'end_sec': 2311.0, 'text': 'KBC 박승현입니다.'}
     assert ls.find_end(tr, 1438.0, co.SIGNOFF, speech, anchors)[0] == 2311.0
+
+
+def test_greeting_with_misheard_program_name():
+    # _7RsIvIbj0E: whisper 가 "모닝와이드"를 "모닝화이드"로 들어서 인사가 클립에 남음
+    seg = {'start_sec': 28.53, 'end_sec': 31.47, 'text': '여러분 안녕하십니까. KBC 모닝화이드 시작합니다.',
+           'words': [[28.53, 28.91, ' 여러분'], [28.91, 29.71, ' 안녕하십니까.'], [29.95, 30.23, ' KBC'],
+                     [30.23, 30.87, ' 모닝화이드'], [30.87, 31.47, ' 시작합니다.']]}
+    assert uc.greeting_end(seg, None) == 31.47
+    joined = {'start_sec': 0, 'end_sec': 9}
+    assert uc.greeting_end(dict(joined, text='여러분 안녕하십니까. 첫 소식입니다. 공사를 시작합니다',
+                                words=[[0, 1, '여러분'], [1, 2, '안녕하십니까.'], [2, 9, '첫소식입니다.공사를시작합니다']]), None) == 2
+
+
+def test_split_when_anchor_returns_inside_item():
+    def sp(i, a, b, *flags):
+        return {'span_id': f'sp_{i}', 'start_sec': a, 'end_sec': b, 'flags': list(flags)}
+    spans = [sp(1, 608.4, 643.3, 'anchor_at_start'), sp(2, 643.3, 696.0, 'anchor_at_start'), sp(3, 696.0, 716.0, 'anchor_at_start'),
+             sp(4, 716.0, 800.0)]
+    anchors = [{'start_sec': 608.6, 'end_sec': 617}, {'start_sec': 643.6, 'end_sec': 652}, {'start_sec': 696.7, 'end_sec': 715}]
+    rows = [{'t': 608.8, 'kind': 'say', 'text': '전략위원회를 가동했습니다'}, {'t': 644.5, 'kind': 'say', 'text': '지역기업들은 반도체 클러스터 조성으로'},
+            {'t': 697.3, 'kind': 'say', 'text': '리조트가'}, {'t': 716.4, 'kind': 'say', 'text': '바다가 보이는'}]
+
+    def decs(**k):
+        d = [{'decision': x, 'confidence': 0.95, 'title': ''} for x in ('new_item', 'same_item', 'new_item', 'same_item')]
+        d[1].update(k)
+        d[3]['exception'] = 'no_anchor_intro'
+        return d
+    out = uc.split_at_anchor(spans, decs(), anchors, rows)
+    assert [d['decision'] for d in out] == ['new_item', 'new_item', 'new_item', 'same_item']
+    items = uc.assemble(spans, out, 0.6)
+    assert [i['needs_review'] for i in items] == [False, True, False] and items[1]['title'].startswith('지역기업들은')
+    assert items[2]['exceptions'] == []                     # 리포트 구간의 "앵커 소개 없음"은 기사 예외가 아님
+    assert uc.split_at_anchor(spans, decs(by='human'), anchors, rows)[1]['decision'] == 'same_item'
+    rows[1]['text'] = '또 농협중앙회가'
+    assert uc.split_at_anchor(spans, decs(), anchors, rows)[1]['decision'] == 'same_item'

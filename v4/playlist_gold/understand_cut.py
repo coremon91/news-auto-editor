@@ -687,6 +687,26 @@ WEATHER = re.compile(r'(?:아침|낮)\s*(?:최저|최고)?\s*기온|예상\s*강
                      r'(?:비|눈|소나기)[가는도]?\s*(?:조금\s*)?(?:내리겠|오겠|내리는 곳)|(?:맑|흐리|불|일|춥|포근하)겠')
 
 
+def split_at_anchor(spans, decisions, anchors, rows, near_sec=1.5):
+    """화면이 앵커에게 돌아왔는데 LLM이 '같은 기사'라고 하면 새 기사로 나누고 ★확인을 붙입니다.
+    예: _7RsIvIbj0E 10:43 반도체 전략위원회 단신 → (앵커) 반도체 기업 의견 조사 단신. 주제가 비슷해서 LLM이 하나로 봄.
+    나누지 않는 때: 사람이 고친 곳, "또/하지만 …"처럼 앞말을 잇는 말, 지금 기사가 아직 앵커 소개 없이 온 경우."""
+    seen_anchor = False                    # 지금 기사에 앵커가 이미 나왔나
+    for span, dec in zip(spans, decisions):
+        t, d = span['start_sec'], dec.get('decision')
+        back = any(abs(a['start_sec'] - t) <= near_sec for a in anchors)
+        if d == 'same_item' and back and seen_anchor and dec.get('by') != 'human':
+            first = next((r['text'] for r in rows if r['kind'] == 'say' and t - 0.5 <= r['t'] < span['end_sec']), '')
+            if first and not CONTINUES.search(first):
+                dec.update(decision='new_item', confidence=min(dec.get('confidence', 0.5), 0.5), exception='',
+                           title=dec.get('title') or first[:30], note='앵커가 다시 나와서 새 기사로 나눔 (LLM은 같은 기사)')
+                say(f'  {span["span_id"]} {fmt_time(t)}: 앵커가 다시 나와서 새 기사로 나눴습니다 ★확인 (LLM은 같은 기사)')
+        if dec.get('decision') != 'same_item':
+            seen_anchor = False
+        seen_anchor = seen_anchor or back or 'anchor_at_start' in span.get('flags', [])
+    return decisions
+
+
 def is_weather(text, need=2):
     return len(WEATHER.findall(text or '')) >= need
 
@@ -710,7 +730,8 @@ def keep_weather(spans, decisions, views):
     return decisions
 
 
-GREETING = re.compile(r'(여러분[\s,.]*안녕하(?:십니까|세요)|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*?\s*(?:시작(?:합니다|하겠습니다)|입니다))')
+# 인사 바로 뒤 20글자 안의 "… 시작합니다"까지 인사로 봅니다. 프로그램 이름은 "모닝화이드"처럼 잘못 들릴 때가 있음 (_7RsIvIbj0E)
+GREETING = re.compile(r'(여러분[\s,.]*안녕하(?:십니까|세요)(?:[\s,.]*[^,.?!]{0,20}?시작(?:합니다|하겠습니다))?|(?:모닝\s*와이드|8\s*뉴스|뉴스)\S*?\s*(?:시작(?:합니다|하겠습니다)|입니다))')
 
 
 def greeting_end(seg, speech):
@@ -1011,7 +1032,8 @@ def assemble(spans, decisions, review_below):
             cur, pending = None, []
             continue
         cur['confidence_list'].append(conf)
-        if dec.get('exception'):
+        # "앵커 소개 없이 시작"은 기사 첫 구간에만 맞는 말. 이어지는 리포트 구간에 붙은 것은 버림
+        if dec.get('exception') and not (d == 'same_item' and dec['exception'] == 'no_anchor_intro'):
             cur['exceptions'].append(dec['exception'])
         if not cur['title'] and dec.get('title'):
             cur['title'] = dec['title']
@@ -1583,6 +1605,7 @@ def cmd_run(args):
     say(f'[10/{total}] 기사 묶기 + 경계 자르기 (말과 말 사이 틈 안의 화면 전환)')
     decisions = keep_signoffs(spans, decisions, views, co.SIGNOFF)
     decisions = keep_weather(spans, decisions, views)
+    decisions = split_at_anchor(spans, decisions, seg_doc.get('anchor_intervals', []), rows)
     items = assemble(spans, decisions, params['review_below'])
     items = drop_opening(items, transcript, seg_doc.get('anchor_intervals', []))
     items = merge_short_items(items, transcript, co.SIGNOFF)
